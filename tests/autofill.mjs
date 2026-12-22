@@ -161,6 +161,15 @@ export const FORMS = {
     '<h2>What we look for</h2><ul><li id="k8s">Skilled at running Kubernetes and Terraform for customers</li></ul>' +
     '<h2>Benefits at Basis</h2><ul><li id="ben">Premium medical, dental and vision coverage, and a 401k plan</li></ul><p>$100K – $250K</p></main>'),
 
+  // LinkedIn signed in: scrambled class names, a long list of other jobs first, and picking another
+  // job changes the address before the description
+  "https://www.linkedin.com/jobs/search/?currentJobId=1": page("<title>Jobs | LinkedIn</title>",
+    "<main><ul>" + Array.from({ length: 60 }, (_, i) => "<li><p>Data Strategist number " + i + "</p><p>Other company, New York</p><p>5+ years of experience with everything</p><p>Promoted</p><p>Easy Apply</p></li>").join("") + "</ul>" +
+    '<div class="_h"><a href="/company/acme/">Acme Freight</a><h1><a href="/jobs/view/1/">Senior Data Strategist</a></h1></div>' +
+    '<section class="_a1"><div class="_b2"><h2><span>About the job</span></h2><div class="_c3" id="body"><p>Acme builds tools for logistics teams across North America, and this person joins a small group doing it.</p><p>The person</p><ul><li>Experience with SQL and Python for analysis</li><li>Experience with Kubernetes and Terraform</li></ul></div></div></section>' +
+    '<section><h2>About the company</h2><p>Truck Transportation</p><p>1,001-5,000 employees</p><p>300 on LinkedIn</p></section></main>' +
+    '<script>window.pick=(id,text,ms)=>{history.pushState({},"","/jobs/search/?currentJobId="+id);setTimeout(()=>{document.getElementById("body").innerHTML=text;},ms);};</scr' + 'ipt>'),
+
   // A posting embedded from a portal: the form is in a frame
   "https://careers.embedded.example/job": page("<title>Careers</title>", '<h1>Careers</h1><iframe id="f" src="https://job-boards.greenhouse.io/embedded/jobs/1" style="width:100%;height:500px"></iframe>'),
   "https://job-boards.greenhouse.io/embedded/jobs/1": page("<title>Job</title>", '<form><label for="e">Email</label><input id="e"></form>')
@@ -634,7 +643,7 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
   let claudeReply = null;
   await context.route("https://api.anthropic.com/**", async (r) => {
     claudeCalls.push({ headers: r.request().headers(), body: JSON.parse(r.request().postData() || "{}") });
-    const reply = claudeReply || { status: 500, body: {} };
+    const reply = (typeof claudeReply === "function" ? claudeReply(claudeCalls.at(-1).body) : claudeReply) || { status: 500, body: {} };
     await r.fulfill({ status: reply.status, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(reply.body) });
   });
   const post = await open("https://job-boards.greenhouse.io/acme/jobs/9");
@@ -679,7 +688,104 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
   eq("a heading with a curly apostrophe is known", await kindOf("About us\nWe make software.\nWhat we\u2019re looking for\n" + ask, ask), "req");
   eq("unknown headings still leave requirement lines", await kindOf("About Acme\nWe make software.\nThe kind of person we want\n" + ask, ask), "req");
   eq("...but not benefits", await kindOf("About Acme\nWe make software.\nBenefits\n" + ask, ask), "skip");
+  // Only what the job asks for counts, wherever the rest of the posting puts its other text
+  const judged = (company, jd) => own.panel.evaluate(([c, j]) => Fit.analyze({ title: "x", company: c, location: "", pay: "", jd: j }, Panel.profile()).lines.filter((l) => ["req", "pref", "resp"].includes(l.kind)).map((l) => l.text), [company, jd.join("\n")]);
+  const real = "Experience with SQL dashboards and stakeholder reporting";
+  const only = async (name, company, jd, want = [real]) => eq(name, JSON.stringify(await judged(company, jd)), JSON.stringify(want));
+  await only("a long benefits heading ends the requirements", "Ramp", ["Nice-to-Haves", real, "Benefits available to all full-time Ramp employees (global)", "Budget for intra-office travel every year", "Weekly coffee and snack allowance for everyone"]);
+  await only("a benefits list with no heading doesn't count", "Acme", ["Requirements", real, "Group medical, dental, and vision coverage", "Parental leave for all new parents", "Budget for travel between our offices"]);
+  await only("pay and legal text don't count", "Acme", ["Requirements", real, "The annual compensation range for this role is listed below.", "We will consider qualified applicants with arrest and conviction records."]);
+  await only("lines about the company don't count", "Acme", ["Requirements", real, "Acme is a fast-growing company with customers in forty countries.", "At Acme, one of the values is to grow as people.", "We believe in hiring smart, curious people from everywhere."]);
+  const hr = "Experience administering 401(k), medical and dental benefits";
+  await only("...but a job about benefits still asks for them", "Acme", ["Requirements", hr, real], [hr, real]);
+  await only("headings with emoji and trailing dots are known", "Acme", ["About us", "We make software for people everywhere.", "\u2705 You have...", real]);
   await closeAll(own);
+
+  section("Fit: the company");
+  const co = await open("https://jobs.lever.co/basis/strategist");
+  await co.panel.evaluate(() => Panel.showView("fit"));
+  await co.panel.waitForSelector("#companyCard", { timeout: 8000 });
+  const card = () => co.panel.locator("#companyCard").textContent();
+  check("the card sums up the company from the posting", (await co.panel.locator("#companySummary").textContent()).startsWith("Basis builds agents that do real work"));
+  check("...with its category", (await card()).includes("Finance & fintech"), await card());
+  check("...and says when the size isn't given", (await card()).includes("Not stated"));
+  check("without a key there's no lookup button", !(await co.panel.locator("#lookupCompany").count()));
+  const suits = (prefs, size) => co.panel.evaluate(([pr, s]) => {
+    const p = JSON.parse(JSON.stringify(Panel.profile())); Object.assign(p.prefs, pr);
+    const c = Company.read(FitPanel.state.posting);
+    if (s) c.size = { size: Company.SIZES.find((x) => x.key === s), text: "" };
+    return Company.match(c, p).level;
+  }, [prefs, size]);
+  eq("a field you want makes a better match", await suits({ industries: ["Finance & fintech"], sizes: {} }), "Strong");
+  eq("a field and size you don't want make a weak one", await suits({ industries: ["Education"], sizes: { startup: false } }, "startup"), "Weak");
+  const heads = (t) => co.panel.evaluate((x) => { const s = Company.read({ company: "Acme", jd: x }).size; return s ? s.size.key : ""; }, t);
+  eq("a stated headcount gives the size", await heads("About Acme\nAcme is a logistics company with over 2,000 employees around the world."), "large");
+  eq("...but customers' headcount doesn't", await heads("About Acme\nAcme helps customers with 500-5000 employees manage all of their freight."), "");
+  await co.panel.evaluate(() => chrome.storage.local.set({ settings: { claudeKey: "sk-ant-test-0000", claudeModel: "claude-opus-5-5" } }));
+  await co.panel.waitForSelector("#lookupCompany");
+  check("the lookup says roughly what it costs", /about \d+¢/.test(await co.panel.locator("#lookupCompany").textContent()));
+  const callsBefore = claudeCalls.length;
+  const searched = [{ type: "server_tool_use", id: "s1", name: "web_search", input: { query: "Basis" } }, { type: "web_search_tool_result", tool_use_id: "s1", content: [{ type: "web_search_result", url: "https://news.example/basis", title: "Basis raises a round", encrypted_content: "x" }] }];
+  claudeReply = (body) => ({ status: 200, body: Object.assign({ id: "m", type: "message", role: "assistant", model: "claude-opus-5-5", usage: { input_tokens: 5000, output_tokens: 500, server_tool_use: { web_search_requests: 1 } } },
+    body.messages.length === 1 ? { stop_reason: "pause_turn", content: searched } : { stop_reason: "tool_use", content: [{ type: "tool_use", id: "t1", name: "report_company", input: {
+      found: true, summary: "Basis makes AI agents for accounting firms. <img src=x onerror='window.__pwned=1'>", categories: ["AI", "Finance & fintech"], size: "small", headcount: "About 120 (2026)", stage: "Series B, $100M", founded: "2023", headquarters: "New York, USA",
+      reviews: "4.5 of 5 on Glassdoor", recent: "Raised $100M in 2026.", sources: ["https://news.example/basis", "https://made-up.example/", "javascript:alert(1)"] } }] }) });
+  await co.panel.locator("#lookupCompany").click();
+  await co.panel.waitForSelector("#companyReviews", { timeout: 8000 });
+  check("a lookup adds size, funding and reviews", (await card()).includes("About 120 (2026)") && (await card()).includes("Series B, $100M") && (await card()).includes("4.5 of 5 on Glassdoor"), await card());
+  eq("...linking only pages the search returned", JSON.stringify(await co.panel.locator("#companySources a").evaluateAll((l) => l.map((a) => a.href))), JSON.stringify(["https://news.example/basis"]));
+  check("...and never as HTML", !(await co.panel.locator("#companyCard img").count()) && !(await co.panel.evaluate(() => window.__pwned)));
+  eq("a paused search carries on where it stopped", JSON.stringify(claudeCalls.at(-1).body.messages[1]), JSON.stringify({ role: "assistant", content: searched }));
+  const sentCo = JSON.stringify(claudeCalls.slice(callsBefore).map((c) => c.body));
+  check("it sends nothing about you", sentCo.includes("Basis") && !sentCo.includes("Globex") && !sentCo.includes("Initech") && !sentCo.includes("testa@example.com"));
+  const paid = claudeCalls.length;
+  await co.panel.locator("#companySources summary").click();
+  await co.panel.locator("#companyCard").screenshot({ path: join(RESULTS, "panel-company.png") });
+  await co.panel.emulateMedia({ colorScheme: "dark" });
+  await co.panel.locator("#companyCard").screenshot({ path: join(RESULTS, "panel-company-dark.png") });
+  await co.panel.emulateMedia({ colorScheme: null });
+  await co.panel.reload();
+  await co.panel.waitForFunction(() => window.Panel && Panel.state.access !== "checking");
+  await co.panel.evaluate(() => Panel.showView("fit"));
+  await co.panel.waitForSelector("#companyReviews", { timeout: 8000 });
+  eq("the lookup is kept, so it isn't paid for twice", claudeCalls.length, paid);
+  await co.panel.evaluate(() => Panel.showView("info"));
+  await co.panel.evaluate(() => { document.querySelector('details[data-part="prefs"]').open = true; });
+  await co.panel.locator('[data-industry="AI"]').check();
+  await co.panel.locator('[data-size="enterprise"]').uncheck();
+  await co.panel.waitForFunction(() => chrome.storage.local.get("profile").then((r) => (r.profile.prefs.industries || []).includes("AI") && (r.profile.prefs.sizes || {}).enterprise === false));
+  check("the sizes and fields you want are saved", true);
+  await co.panel.locator('details[data-part="prefs"]').screenshot({ path: join(RESULTS, "panel-prefs.png") });
+  claudeReply = null;
+  await co.panel.evaluate(() => chrome.storage.local.remove(["settings", "companyCache"]));
+  await closeAll(co);
+
+  section("Fit: LinkedIn, signed in");
+  const li = await open("https://www.linkedin.com/jobs/search/?currentJobId=1");
+  await li.panel.evaluate(() => Panel.showView("fit"));
+  await li.panel.waitForFunction(() => FitPanel.state.status === "ready", null, { timeout: 8000 });
+  const liLines = () => li.panel.evaluate(() => FitPanel.state.report.lines.map((l) => l.text).join("\n"));
+  check("it rates the job", /^\d+%$/.test(await li.panel.locator("#fitScore").textContent()));
+  check("...from its description, not the list beside it", (await liLines()).includes("Kubernetes") && !(await liLines()).includes("Data Strategist number"));
+  const liCard = await li.panel.locator("#companyCard").textContent();
+  check("the company and role come from the job's own header", liCard.includes("Acme Freight") && (await li.panel.locator("#reportCard").textContent()).includes("Senior Data Strategist"), liCard);
+  check("...with the size and industry LinkedIn shows", liCard.includes("Large") && liCard.includes("1,001–5,000 people") && liCard.includes("Truck Transportation"), liCard);
+  await li.form.evaluate(() => window.pick(2, "<p>Globex runs warehouses in many cities, and this person keeps the numbers straight for all of them, every single day of the week.</p><p>Requirements</p><ul><li>Experience with Snowflake and Python</li><li>Experience running weekly reporting for leaders</li></ul>", 2500));
+  await li.panel.waitForFunction(() => FitPanel.state.status === "ready" && FitPanel.state.posting.jd.includes("Snowflake"), null, { timeout: 12000 });
+  check("picking another job waits for its description", (await li.panel.evaluate(() => FitPanel.state.url)).includes("currentJobId=2") && !(await liLines()).includes("Kubernetes"));
+  const same = (a, b) => li.panel.evaluate(([x, y]) => Match.cleanUrl(x) === Match.cleanUrl(y), [a, b]);
+  check("two jobs on LinkedIn's search page are different jobs", !(await same("https://www.linkedin.com/jobs/search/?currentJobId=1", "https://www.linkedin.com/jobs/search/?currentJobId=2")));
+  check("...and a job's own page is the same job", await same("https://www.linkedin.com/jobs/search/?currentJobId=45&keywords=x", "https://www.linkedin.com/jobs/view/strategist-at-acme-45/?trk=abc"));
+  check("a saved LinkedIn job isn't mistaken for the next one", await li.panel.evaluate(() => {
+    const saved = [{ stage: "saved", company: "Acme", url: "https://www.linkedin.com/jobs/search/?currentJobId=1" }];
+    return !Match.jobForPage("https://www.linkedin.com/jobs/search/?currentJobId=2", saved) && !!Match.jobForPage("https://www.linkedin.com/jobs/view/1", saved);
+  }));
+  check("ordinary words in your history don't break the rating", await li.panel.evaluate(() => {
+    const p = JSON.parse(JSON.stringify(Panel.profile()));
+    p.jobs[0].description = "Maintained client lists, a constructor, keys, values and families";
+    return Fit.analyze(FitPanel.state.posting, p).fit != null;
+  }));
+  await closeAll(li);
 
   section("Fit: Claude's reading");
   check("without a key, it explains the option", (await post.panel.locator("#claudeCard").textContent()).includes("your own Claude API key"));
@@ -706,7 +812,7 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
   check("...with its reasoning and cost shown", (await post.panel.locator("#reportCard").textContent()).includes("Infrastructure tooling is the gap") && (await post.panel.locator("#reportCard").textContent()).includes("Opus 5.5, 8¢"));
   await post.form.waitForFunction(() => document.getElementById("k8s").getAttribute("data-callback-fit") === "partial");
   check("...and its line verdicts replace the marks", true);
-  const call = claudeCalls[0];
+  const call = claudeCalls.at(-1), readings = claudeCalls.length;
   check("the request uses the default model and structured output", call.body.model === "claude-opus-5-5" && call.body.output_config.format.type === "json_schema" && call.body.output_config.effort === "medium", call.body.model);
   check("...with refusal fallbacks on", call.body.fallbacks === "default" && call.headers["anthropic-beta"] === "server-side-fallback-2026-07-01");
   check("...and the key and version headers", call.headers["x-api-key"] === "sk-ant-test-0000" && call.headers["anthropic-version"] === "2026-10-21" && call.headers["anthropic-dangerous-direct-browser-access"] === "true");
@@ -717,7 +823,7 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
   await post.panel.waitForFunction(() => window.Panel && Panel.state.access !== "checking");
   await post.panel.locator("#tabFit").click();
   await post.panel.waitForFunction(() => FitPanel.state.report && FitPanel.state.report.source === "claude");
-  eq("reopening shows the saved reading without paying again", claudeCalls.length, 1);
+  eq("reopening shows the saved reading without paying again", claudeCalls.length, readings);
   claudeReply = { status: 401, body: { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } } };
   await post.panel.locator("#runClaude").click();
   await post.panel.waitForSelector("#claudeCard .note.warn");

@@ -13,7 +13,7 @@
   }
   // What you're looking for, for the Fit tab
   function blankPrefs() {
-    return { payMin: "", payMax: "", currency: "USD", styles: { remote: true, hybrid: true, onsite: true }, places: "" };
+    return { payMin: "", payMax: "", currency: "USD", styles: { remote: true, hybrid: true, onsite: true }, places: "", sizes: {}, industries: [] };
   }
   function normalize(p) {
     var out = blank();
@@ -28,6 +28,9 @@
       if (/^[A-Z]{3}$/.test(pr.currency || "")) out.prefs.currency = pr.currency;
       if (pr.styles && typeof pr.styles === "object") ["remote", "hybrid", "onsite"].forEach(function (k) { if (typeof pr.styles[k] === "boolean") out.prefs.styles[k] = pr.styles[k]; });
       if (typeof pr.places === "string") out.prefs.places = pr.places;
+      // Only the company sizes you've ruled out are kept
+      if (pr.sizes && typeof pr.sizes === "object") ["startup", "small", "mid", "large", "enterprise"].forEach(function (k) { if (pr.sizes[k] === false) out.prefs.sizes[k] = false; });
+      if (Array.isArray(pr.industries)) out.prefs.industries = pr.industries.filter(function (x) { return typeof x === "string"; });
     }
     return out;
   }

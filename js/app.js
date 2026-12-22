@@ -231,6 +231,14 @@
         (current.fit.gaps.length ? ". Gaps: " + current.fit.gaps.join("; ") : "") + "."
       : "");
   }
+  // Jobs captured while this one is still open wait their turn, so say so
+  function refreshQueue() {
+    var note = $("queueNote"), n = pendingDrafts.length;
+    note.hidden = !n;
+    if (!n) return;
+    var next = [pendingDrafts[0].company, pendingDrafts[0].title].filter(Boolean).join(", ") || "another job";
+    note.textContent = (n === 1 ? "Next up: " + next + "." : n + " more jobs are waiting, starting with " + next + ".") + " Finish with this one to see it.";
+  }
   // switches the form's buttons between adding a new job and editing a saved one
   function setMode() {
     var isNew = !current;
@@ -242,6 +250,7 @@
     refreshLinkSection();
     refreshHistory();
     refreshDuplicate();
+    refreshQueue();
   }
   function show() {
     refreshVersions();
@@ -323,10 +332,11 @@
     $("linkSection").scrollIntoView({ block: "nearest" });
   });
   $("jobClose").addEventListener("click", closeJob);
-  $("jobCancel").addEventListener("click", function () {
-    if (hasDraftContent() && !confirm("Discard this job?")) return;
+  function cancelJob() {
+    if (hasDraftContent() && !confirm("Discard this job? It hasn't been saved.")) return;
     closeJob();
-  });
+  }
+  $("jobCancel").addEventListener("click", cancelJob);
   $("jobDelete").addEventListener("click", function () {
     if (!current) return;
     var name = current.company || current.title || "this job";
@@ -337,10 +347,10 @@
     jobDialog.close();
     render();
   });
-  // Escape closes a saved job, but never throws away a new one that hasn't been saved
+  // Escape closes a saved job, and asks before throwing away a new one that hasn't been saved
   jobDialog.addEventListener("cancel", function (e) {
     e.preventDefault();
-    if (!hasDraftContent()) closeJob();
+    cancelJob();
   });
   $("dupNote").addEventListener("click", function (e) {
     var b = e.target.closest("[data-open-dup]");
@@ -457,7 +467,7 @@
       if (typeof d[k] === "string") draft[k] = d[k];
     });
     if (draft.url && !safeUrl(draft.url)) delete draft.url;
-    if (jobDialog.open && hasDraftContent()) { pendingDrafts.push(draft); return; }
+    if (jobDialog.open && hasDraftContent()) { pendingDrafts.push(draft); refreshQueue(); jobDialog.scrollTop = 0; form.scrollTop = 0; return; }
     if (jobDialog.open) { flushSave(); current = null; }
     openNew(draft);
   }

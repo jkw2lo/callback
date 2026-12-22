@@ -9,7 +9,7 @@
   var F = {
     status: "idle", // reading, none, noaccess, blocked, ready
     tabId: null, url: "", posting: null, frameId: 0, report: null,
-    highlights: true, marked: 0, claudeBusy: false, error: "", settings: {}, jdPorts: [], autoShown: {}
+    highlights: true, marked: 0, claudeBusy: false, error: "", company: null, lookup: null, lookupBusy: "", lookupError: "", settings: {}, jdPorts: [], autoShown: {}
   };
   var VERDICT = {
     strong: { icon: "✓", word: "Fits", cls: "good" },
@@ -31,14 +31,25 @@
     F.jdPorts = [];
     F.marked = 0;
   }
-  async function read(force) {
+  var retryTimer = 0;
+  function later(retry) {
+    var url = F.url, tabId = F.tabId;
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(function () {
+      if (S.tabId === tabId && S.pageUrl === url && F.url === url) read(true, { left: retry.left - 1, before: retry.before });
+    }, 1200);
+  }
+  async function read(force, retry) {
     var tabId = S.tabId;
     if (tabId == null) return;
     if (!force && F.tabId === tabId && F.url === S.pageUrl && F.status !== "idle") return;
-    F.tabId = tabId; F.url = S.pageUrl; F.error = "";
+    // Sites like LinkedIn swap the job without loading a new page, so the text can arrive after the address
+    var before = F.tabId === tabId && F.posting && Match.cleanUrl(F.url) !== Match.cleanUrl(S.pageUrl) ? F.posting.jd : "";
+    if (!retry) { retry = { left: 4, before: before }; clearTimeout(retryTimer); }
+    F.tabId = tabId; F.url = S.pageUrl; F.error = ""; F.lookupError = "";
     dropMarks();
     if (!/^https?:/i.test(S.pageUrl || "")) { F.status = "blocked"; return render(); }
-    F.status = "reading";
+    if (retry.left === 4) F.status = "reading"; // later tries keep what's showing
     render();
     var results;
     try {
@@ -48,20 +59,58 @@
       return;
     }
     if (S.tabId !== tabId) return;
+    if (F.url !== S.pageUrl) return read(true, { left: 4, before: retry.before });
     var best = null;
     (results || []).forEach(function (r) {
       if (r && r.result && (r.result.jd || "").length > ((best && best.result.jd.length) || 0)) best = r;
     });
-    if (!best || best.result.jd.length < 200) { F.status = "none"; F.posting = null; return render(); }
+    if (!best || best.result.jd.length < 200) {
+      F.status = "none"; F.posting = null;
+      if (retry.left > 0) later(retry);
+      return render();
+    }
+    // Still the last job's text: wait for this one's
+    if (retry.before && best.result.jd === retry.before && retry.left > 0) return later(retry);
     F.posting = Object.assign({}, best.result, { url: S.pageUrl });
     Panel.keepPosting(F.posting);
     F.frameId = best.frameId || 0;
-    await analyze();
+    try { await analyze(); } catch (e) {
+      console.error("Callback couldn't rate this posting", e);
+      F.status = "failed";
+      return render();
+    }
     F.status = "ready";
     render();
     highlight();
+    if (F.report.fit == null && retry.left > 0) later(retry); // perhaps only part of the page is there yet
+  }
+  function companyKey(name) { return String(name || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim(); }
+  async function readCompany() {
+    var base = Company.read(F.posting), key = companyKey(base.name);
+    var kept = key && ((await chrome.storage.local.get("companyCache")).companyCache || {})[key];
+    F.company = base;
+    F.lookup = kept || null;
+  }
+  async function runLookup() {
+    var co = F.company, key = co && companyKey(co.name), posting = F.posting;
+    if (!key || !F.settings.claudeKey || F.lookupBusy) return;
+    F.lookupBusy = key; F.lookupError = "";
+    render();
+    try {
+      var found = await Company.lookup(co, posting, F.settings);
+      var cache = (await chrome.storage.local.get("companyCache")).companyCache || {};
+      cache[key] = found;
+      Object.keys(cache).sort(function (a, b) { return cache[b].at - cache[a].at; }).slice(60).forEach(function (k) { delete cache[k]; });
+      await chrome.storage.local.set({ companyCache: cache });
+      if (F.company && companyKey(F.company.name) === key) F.lookup = found; // you may have moved on to another job
+    } catch (e) {
+      if (F.company && companyKey(F.company.name) === key) F.lookupError = e.message;
+    }
+    F.lookupBusy = "";
+    render();
   }
   async function analyze() {
+    await readCompany();
     var base = Fit.analyze(F.posting, Panel.profile());
     var cache = (await chrome.storage.local.get("fitCache")).fitCache || {};
     var kept = cache[F.posting.url];
@@ -198,6 +247,8 @@
       r.source === "claude" && r.summary && r.callbackWhy ? h("p", { cls: "small muted rp-note", text: r.callbackWhy }) : null,
       h("div", { cls: "rp-grid" }, payTile(r), levelTile(r), techTile(r), placeTile(r))));
 
+    if (F.company) box.append(companyCard());
+
     var gaps = r.lines.filter(function (l) { return l.verdict === "gap"; });
     var partly = r.lines.filter(function (l) { return l.verdict === "partial"; });
     var fits = r.lines.filter(function (l) { return l.verdict === "strong"; });
@@ -215,6 +266,40 @@
 
     box.append(claudeCard(r));
     return box;
+  }
+  var SUITS = { Strong: "good", Fair: "partial", Weak: "gap" };
+  function companyCard() {
+    var co = Company.merge(F.company, F.lookup);
+    var m = Company.match(co, Panel.profile());
+    var fromWeb = co.source === "lookup";
+    var card = h("div", { cls: "card", id: "companyCard" },
+      h("div", { cls: "co-head" }, h("h2", { text: co.name || "The company" }),
+        m.level ? h("span", { cls: "chip " + SUITS[m.level], id: "companyMatch" }, h("span", { cls: "v-icon", "aria-hidden": "true", text: { Strong: "✓", Fair: "~", Weak: "✕" }[m.level] }), m.level + " match") : null),
+      h("div", { cls: "small muted", text: fromWeb ? "Looked up by Claude on " + new Date(co.at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) + ", " + Fit.money(co.cost) : "From the posting" }),
+      h("p", { cls: "co-summary", id: "companySummary", text: co.summary || "The posting doesn't describe the company." }),
+      h("div", { cls: "rp-grid" },
+        tile("Category", co.categories.join(", ") || co.industry || "Not clear", co.industry && co.categories.length ? h("div", { cls: "tile-note", text: co.industry }) : null),
+        tile("Size", co.size ? co.size.size.name : "Not stated", h("div", { cls: "tile-note", text: co.size ? co.size.text : "Postings rarely say" }))));
+    if (co.reviews) card.append(h("p", { cls: "small co-fact", id: "companyReviews" }, h("b", { text: "Employee reviews: " }), co.reviews));
+    if (co.facts.length) card.append(h("p", { cls: "small co-fact", id: "companyFacts", text: co.facts.join(" · ") }));
+    if (co.recent) card.append(h("p", { cls: "small co-fact" }, h("b", { text: "Recent: " }), co.recent));
+    m.checks.forEach(function (c) { card.append(verdictLine(c.state, c.text)); });
+    if (m.unset) card.append(h("p", { cls: "small muted co-fact", text: "Pick company sizes and fields under My info → What you're looking for to sharpen the match." }));
+    if (fromWeb && co.sources.length) {
+      card.append(h("details", { cls: "lines-group", id: "companySources" }, h("summary", { text: "Sources (" + co.sources.length + ")" }),
+        h("ul", { cls: "co-sources small" }, ...co.sources.map(function (s) { return h("li", {}, h("a", { href: s.url, target: "_blank", rel: "noopener noreferrer", text: s.title })); }))));
+    }
+    if (F.lookup && !F.lookup.data.found) card.append(h("div", { cls: "note warn", text: "Claude couldn't find reliable information on this company." }));
+    if (F.lookupError) card.append(h("div", { cls: "note warn", role: "status", text: F.lookupError }));
+    if (!co.name) return card;
+    if (F.lookupBusy) card.append(h("p", { cls: "small muted co-fact", role: "status", text: F.lookupBusy === companyKey(co.name) ? "Claude is looking up the company…" : "Claude is still looking up another company…" }));
+    else if (F.settings.claudeKey) {
+      var model = Fit.MODELS[F.settings.claudeModel] ? F.settings.claudeModel : Fit.DEFAULT_MODEL;
+      card.append(h("div", { cls: "row" }, h("button", { cls: "btn", type: "button", id: "lookupCompany", onclick: runLookup,
+        title: "Claude searches the web. Sends the company's name and how the posting describes it, and nothing about you.",
+        text: (F.lookup ? "Look it up again" : "Look up size, funding and reviews") + " (about " + Fit.money(Company.estimate(model)) + ")" })));
+    } else card.append(h("p", { cls: "small muted co-fact", text: "With a Claude key in My info, this can also look up size, funding, employee reviews and recent news." }));
+    return card;
   }
   function claudeCard(r) {
     var card = h("div", { cls: "card", id: "claudeCard" });
@@ -255,6 +340,12 @@
         h("div", { cls: "row" }, h("button", { cls: "btn solid", type: "button", text: "Turn on for " + host, onclick: function () { Panel.turnOnSite().then(function () { read(true); }); } }))));
       return;
     }
+    if (F.status === "failed") {
+      view.append(h("div", { cls: "card", id: "fitFailed" }, h("h2", { text: "Couldn't rate this posting" }),
+        h("p", { cls: "muted", text: "Something went wrong in Callback, not on the page." }),
+        h("div", { cls: "row" }, h("button", { cls: "btn", type: "button", text: "Try again", onclick: function () { read(true); } }))));
+      return;
+    }
     if (F.status === "none") {
       view.append(h("div", { cls: "card", id: "noJd" }, h("h2", { text: "No job description found" }),
         h("p", { cls: "muted", text: "Open a posting. If the description is there but missed, highlight it on the page and press Refresh." }),
@@ -287,7 +378,7 @@
   chrome.storage.onChanged.addListener(function (changes, area) {
     if (area !== "local") return;
     if (changes.settings) { F.settings = changes.settings.newValue || {}; render(); }
-    if (changes.profile && F.posting) analyze().then(function () { render(); highlight(); });
+    if (changes.profile && F.posting && (F.status === "ready" || F.status === "failed")) analyze().then(function () { F.status = "ready"; render(); highlight(); }, function () { F.status = "failed"; render(); });
   });
 
   window.FitPanel = {

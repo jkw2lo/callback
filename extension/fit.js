@@ -29,7 +29,7 @@
 
   var CODING = /\b(write|writing|ship|shipping)\s+(production\s+)?code\b|\bcoding\b|\bprogramming\b|\bsoftware engineer|\bhands-on (technical|coding|engineering)\b|\bcode reviews?\b/;
 
-  function words(s) { var o = {}; s.split(/\s+/).forEach(function (w) { if (w) o[w] = true; }); return o; }
+  function words(s) { var o = Object.create(null); s.split(/\s+/).forEach(function (w) { if (w) o[w] = true; }); return o; }
   function lower(s) { return String(s == null ? "" : s).toLowerCase(); }
   function clean(s) { return lower(s).replace(/[“”"’']/g, "").replace(/[^a-z0-9+#/.\s-]/g, " ").replace(/\s+/g, " ").trim(); }
   var IRREGULAR = { built: "build", ran: "run", led: "lead", wrote: "write", written: "write", grew: "grow", grown: "grow", drove: "drive", driven: "drive", made: "make", taught: "teach", thought: "think", won: "win" };
@@ -51,7 +51,7 @@
   }
   // The terms in a line worth checking: known multi-word terms first, then single words.
   // Each is compared by its stem; shown keeps a word as written, for notes.
-  var shown = {};
+  var shown = Object.create(null);
   function terms(text) {
     var t = aliased(text);
     var found = [];
@@ -105,7 +105,7 @@
     ["cloud", "amazon+web+services azure google+cloud cloud"],
     ["customer", "customer customers client clients partner partners vendor vendors"]
   ];
-  var FAMILY = {};
+  var FAMILY = Object.create(null);
   FAMILIES.forEach(function (f) {
     f[1].split(" ").forEach(function (w) { FAMILY[w.indexOf("+") >= 0 ? w.replace(/\+/g, " ") : stem(w)] = f[0]; });
   });
@@ -137,9 +137,10 @@
     p.education.forEach(function (e) { text.push(e.degree, e.field, e.school); });
     text.push(p.texts && p.texts.skills, p.texts && p.texts.summary);
     (p.saved || []).forEach(function (s) { if ((s.a || "").length > 80) text.push(s.a); });
-    var have = { list: [], families: {} };
+    // Your words are kept apart from the lists beside them: "list" is a word people use
+    var have = { words: Object.create(null), list: [], families: Object.create(null) };
     terms(text.filter(Boolean).join("\n")).forEach(function (w) {
-      have[w] = true;
+      have.words[w] = true;
       have.list.push(w);
       if (FAMILY[w] && !have.families[FAMILY[w]]) have.families[FAMILY[w]] = shown[w] || w;
     });
@@ -147,7 +148,7 @@
   }
   // How well your experience covers one term: exactly, through a related word, or not at all
   function cover(w, have) {
-    if (have[w]) return { credit: 1 };
+    if (have.words[w]) return { credit: 1 };
     if (FAMILY[w] && have.families[FAMILY[w]]) return { credit: 0.5, via: have.families[FAMILY[w]] };
     // The same word in another form: catalogue and catalog, analytical and analytics
     if (w.length >= 7) {
@@ -167,21 +168,34 @@
   // ---------- the description ----------
   // "role" is a write-up of the job: only its lines about you are duties. It comes before "about".
   var HEADINGS = [
-    ["role", /^about (the|this) (role|job|position|opportunity)\b/],
-    ["pref", /^(preferred( qualifications)?|nice[- ]to[- ]haves?|bonus( points)?|pluses|it('s| is|'d be) (a )?(plus|great|bonus)|extra credit|preferred skills|strong candidates (may|might) also|you might also|ideally you('ll)? also|even better)\b/],
-    ["req", /^(requirements?|qualifications?|minimum qualifications?|basic qualifications?|required|must[- ]haves?|what you('ll)? (bring|need|have)|who you are|you have|you are|about you|skills|what we('re| are)? look(ing)? for|who we('re| are) looking for|what we need|(ideally,? )?you('ll| will| should)? have|you may be a good fit|you('ll| will)? (be|are)? ?a (great|good) fit|you might thrive|ideal candidate|the ideal candidate|you should|we('d| would) love|we('re| are) looking for)\b/],
-    ["resp", /^(responsibilities|what you('ll)? do|the role|your role|in this role|day[- ]to[- ]day|key responsibilities|what you will do|duties|the job|you will|you'll|what you'll work on|what you'll own|your impact|the opportunity)\b/],
-    ["skip", /^(benefits|perks|what we offer|compensation|salary|pay|annual salary|about\b|who we are|our (mission|values|culture|team|story)|equal (employment )?opportunity|eeo|diversity|how to apply|location|logistics|the team|why join|why (you'll love|work)|life at|how we('re| are) different|come work with us|visa|deadline|role[- ]specific (policy|location)|interview process)\b/]
+    ["role", /^(about (the|this|your) (role|job|position|opportunity)|(an )?overview of (the|this) role|(role|job|position) (overview|summary|description))\b/],
+    ["pref", /^(preferred( qualifications)?|what we value|exceptional candidates|what makes you stand out|(while )?(it's )?not required\b.*\bplus|helpful experience|nice[- ]to[- ]haves?|bonus( points)?|pluses|it('s| is|'d be) (a )?(plus|great|bonus)|extra credit|preferred skills|strong candidates (may|might) also|you might also|ideally you('ll)? also|even better)\b/],
+    ["req", /^(requirements?|qualifications?|(minimum|basic|key|core|job|role) (qualifications?|requirements?)|required|if (the below|the following|this) (describes|sounds like) you|we'd love to hear from you if|what we require|what we'd (love|like) to see|non-negotiables|your (expertise|background|experience|skills|qualifications)|must[- ]haves?|what you('ll| will)? (bring|need|have)|who you are|you have|you are|about you|skills|what we('re| are)? look(ing)? for|who we('re| are) looking for|what we need|(ideally,? )?you('ll| will| should)? have|you may be a good fit|you('ll| will)? (be|are)? ?a (great|good) fit|you might thrive|ideal candidate|the ideal candidate|you should|we('d| would) love|we('re| are) looking for)\b/],
+    ["resp", /^((core |main |primary )?responsibilities|what you('ll| will)? (do|be doing|achieve|accomplish)|a typical day|the (impact|difference) you('ll| will)? (have|make)|what success looks like|the role|your role|in this role|day[- ]to[- ]day|key responsibilities|what you will do|duties|the job|you will|you'll|what you'll work on|what you'll own|your impact|the opportunity)\b/],
+    ["skip", /^(benefits|(our |company |employee )?(benefits|perks)\b|a note (on|about)|referrals?\b|other notices|(united states|canada|united kingdom)$|compliance$|to apply\b|how .{2,30} (supports?|will support)\b|how we('ll| will)? (take care of|support)|what we (believe|do)$|what we're about|what to know before|the community you|learn more|mission$|application (process|instructions|limits)|accommodations?\b|what we offer|compensation|salary|pay|annual salary|about\b|who we are|our (mission|values|culture|team|story|commitment|principles|benefits|tech)|equal (employment )?opportunity|eeo|diversity|how to apply|location|logistics|the team|why join|why (you'll love|work|be a)|life at|how we('re| are) different|come work with us|visa|deadline|role[- ]specific (policy|location)|interview process)\b/]
   ];
   // Legal text, and where the job is (the Location tile covers that)
   var BOILER = /equal opportunity|regardless of (race|age)|reasonable accommodation|e-?verify|privacy (policy|notice)|background check|at[- ]will|\b(is|are) based in\b|\bthis role is (located|based)|\b(days|times) (a|per) week in (the|our) office|\brelocation\b|^\W*location\s*:|^read (more )?about\b/i;
+  // What you'd get, what it pays, and how applying works. A line asking for experience with these still counts.
+  var OFFER = /\b401\s?\(?k\)?|\b(medical|health|dental|vision|life|disability|travel) (and \w+ )?(insurance|coverage|benefits)\b|\bmedical, dental\b|\b(paid|flexible|unlimited) (time off|pto|vacation|holidays?|parental)\b|\bunlimited pto\b|\b(parental|maternity|paternity) leave\b|\bstipends?\b|\bemployee assistance\b|\b(workplace pension|retirement plan)\b|\bemployee stock purchase\b|\bequity compensation\b|\b(fertility|wellness) (benefits?|hra|stipend)\b|\b(compensation|salary|pay|base pay) (range|band)s?\b|\bcash compensation\b|\bon[- ]target earnings\b|\bcompetitive (salary|compensation|pay|benefits)\b|\bfree (lunch|meals|snacks)\b|\bcommuter benefits?\b/i;
+  var PROCESS = /\b(cash|total) compensation\b|\b(compensation|salary|pay|base pay) (range|band)s?\b.*\b(for|is|role)\b|\bon target earnings\b|\bcompensation offered\b|^\W*holding interviews|\bclosed captioning on video|\bcompatible with screen readers\b|\bformat of interviews\b|\bour hiring process\b|\bapplication limits?\b|\bwelcome to apply\b|\bfair chance\b|\b(arrest|criminal) (and|or|record|histor)|\brecruit(ing|ment) (scam|fraud)|\b(being|been|are) referred\b|\bmeets? the minimum requirements\b|\bpreferred qualifications are a bonus\b|\baccommodations? (include|request|during)|\bvisa sponsorship\b|^\W*interview process\b|\breapply\b|\bsubmit up to\b|\b(protected|veteran) (class|status|characteristic)|\bencourage you to apply\b/i;
+  var ASKS = /\b(experience (with|in|of|managing|administering|designing|working|building|leading)|years|proficien|knowledge of|benefits programs?|administer\w*|familiar|expertise|background in|you have|you('ve| have)|looking for|seeking)\b/i;
+  // "Acme is on a mission...", "At Acme, we...", "We believe...": about them unless it speaks to you or asks for something
+  function aboutThem(text, name) {
+    var t = lower(text).replace(/[‘’]/g, "'").replace(/^[^a-z0-9]+/, "");
+    if (/\byou(r|rself|'ll|'re|'ve)?\b/.test(t) || ASKS.test(t) || YEARS.test(t)) return false;
+    name = lower(name).trim();
+    if (name.length > 1 && (t.indexOf("at " + name) === 0 || (t.indexOf(name + " ") === 0 && /^(is|was|are|has|builds?|makes?|helps?|believes?|offers?|provides?|will)\b/.test(t.slice(name.length + 1))))) return true;
+    return /^(we|we're|we've|our (mission|company|culture|values|investors|customers|team|products?|platform))\b/.test(t);
+  }
   var ABOUT_THEM = /^(about|who we are|our|the team|life at)\b/;
   // "Requirements" or "What you'll bring:" - short, or ending in a colon, never a sentence
   function headingOf(line) {
     var raw = line.replace(/^[•\-–*\s]+/, "").trim();
-    var t = lower(raw).replace(/[‘’]/g, "'").replace(/[:]\s*$/, "").trim();
+    // "✅ You have..." and "Come work with us!" are headings too
+    var t = lower(raw).replace(/[‘’]/g, "'").replace(/^[^a-z0-9]+/, "").replace(/\s*(\.\.\.|…|[:!])\s*$/, "").trim();
     var colon = /:\s*$/.test(raw);
-    if (t.length > 60 || /[.!?]/.test(t) || (!colon && t.split(/\s+/).length > 5)) return "";
+    if (t.length > 60 || /[.!?]/.test(t) || (!colon && t.split(/\s+/).length > (/^(benefits|perks|how|if|while|what|you may|you might|exceptional)\b/.test(t) ? 9 : 5))) return "";
     for (var i = 0; i < HEADINGS.length; i++) if (HEADINGS[i][1].test(t)) return HEADINGS[i][0];
     return "";
   }
@@ -214,16 +228,20 @@
     var have = corpusOf(p);
     var years = yourYears(p);
     var level = Math.max.apply(null, [0].concat(p.education.map(function (e) { return degreeLevel(e.degree); })));
-    var section = "";
+    var section = "", offers = 0;
     return splitLines(jd).map(function (text, i) {
-      shown = {}; // notes quote this line's own words
+      shown = Object.create(null); // notes quote this line's own words
       var head = headingOf(text);
       if (loose && head === "skip" && ABOUT_THEM.test(lower(text))) section = "";
       else if (head) section = head;
       if (head) return { i: i, text: text, kind: "heading", verdict: "", note: "" };
-      var kind = section === "role" ? (/\byou(r|rself)?\b/i.test(text) ? "resp" : "other") : section;
+      var kind = section === "role" ? (/\byou(r|rself)?\b/i.test(text) ? "resp" : "") : section;
       section = leadIn(text) || section;
       if (BOILER.test(text) || text.length < 20) kind = "skip";
+      if (PROCESS.test(text) || aboutThem(text, posting && posting.company)) kind = "skip";
+      // Two benefits in a row is a benefits list, whatever its heading was: skip to the next heading
+      if (OFFER.test(text) && !ASKS.test(text)) { kind = "skip"; if (++offers > 1) section = "skip"; }
+      else offers = 0;
       // Outside a known section, only short or bulleted lines that ask for something
       if (!kind) kind = (CUES.test(text) || YEARS.test(text)) && (/^[•\-–*]/.test(text) || text.length < 220) ? "req" : "other";
       var out = { i: i, text: text, kind: kind, verdict: "", note: "" };
@@ -418,7 +436,7 @@
     type: "object", additionalProperties: false,
     required: ["fit", "callback", "callbackWhy", "level", "technical", "summary", "lines"],
     properties: {
-      fit: { type: "integer", description: "0 to 100: how well the candidate's experience covers what the job asks, weighting must-haves most." },
+      fit: { type: "integer", description: "0 to 100: how well the candidate's experience covers what the job asks, weighting must-haves most. Judge only requirements, qualifications and responsibilities: company background, benefits, pay and legal text never raise or lower it." },
       callback: { type: "string", enum: ["low", "medium", "high"], description: "Candid chance a recruiter would call back, from fit, seniority and must-haves." },
       callbackWhy: { type: "string", description: "One sentence on the main reason for that callback chance." },
       level: { type: "integer", description: "The job's seniority: 1 entry, 2 mid, 3 senior, 4 lead or manager, 5 director or above." },
@@ -458,24 +476,15 @@
     return out.join("\n");
   }
   // Sends only work history, education, skills and summary: never contact details or self-ID answers
-  async function askClaude(posting, p, settings) {
-    var model = MODELS[settings.claudeModel] ? settings.claudeModel : DEFAULT_MODEL;
-    var lines = splitLines(posting.jd).map(function (l, i) { return i + ". " + l.slice(0, 500); });
-    var text = "<candidate>\n" + digest(p) + "\n</candidate>\n\n<job title=\"" + (posting.title || "").replace(/"/g, "'") + "\" company=\"" + (posting.company || "").replace(/"/g, "'") + "\">\n" + lines.join("\n") + "\n</job>";
-    var body = {
-      model: model,
-      max_tokens: 16000,
-      system: SYSTEM,
-      output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
-      messages: [{ role: "user", content: text }]
-    };
+  // One request to Claude on your key. Errors come back in plain words.
+  async function send(body, settings) {
     var headers = {
       "content-type": "application/json",
       "x-api-key": settings.claudeKey,
       "anthropic-version": "2026-10-21",
       "anthropic-dangerous-direct-browser-access": "true"
     };
-    if (MODELS[model].fallbacks) { body.fallbacks = "default"; headers["anthropic-beta"] = "server-side-fallback-2026-07-01"; }
+    if (MODELS[body.model] && MODELS[body.model].fallbacks) { body = Object.assign({ fallbacks: "default" }, body); headers["anthropic-beta"] = "server-side-fallback-2026-07-01"; }
     var res;
     try {
       res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: headers, body: JSON.stringify(body) });
@@ -489,14 +498,30 @@
       if (res.status === 429) throw new Error("Claude is rate limiting this key. Try again in a minute.");
       throw new Error("Claude returned an error" + (why ? ": " + why : " (" + res.status + ")."));
     }
+    return data;
+  }
+  function costOf(data, model) {
+    var used = MODELS[data.model] || MODELS[model];
+    return data.usage ? ((data.usage.input_tokens || 0) * used.input + (data.usage.output_tokens || 0) * used.output) / 1e6 : 0;
+  }
+  async function askClaude(posting, p, settings) {
+    var model = MODELS[settings.claudeModel] ? settings.claudeModel : DEFAULT_MODEL;
+    var lines = splitLines(posting.jd).map(function (l, i) { return i + ". " + l.slice(0, 500); });
+    var text = "<candidate>\n" + digest(p) + "\n</candidate>\n\n<job title=\"" + (posting.title || "").replace(/"/g, "'") + "\" company=\"" + (posting.company || "").replace(/"/g, "'") + "\">\n" + lines.join("\n") + "\n</job>";
+    var body = {
+      model: model,
+      max_tokens: 16000,
+      system: SYSTEM,
+      output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
+      messages: [{ role: "user", content: text }]
+    };
+    var data = await send(body, settings);
     if (data.stop_reason === "refusal") throw new Error("Claude declined to analyze this posting.");
     if (data.stop_reason === "max_tokens") throw new Error("The analysis ran too long. Try a shorter selection of the description.");
     var block = (data.content || []).filter(function (b) { return b.type === "text"; }).pop();
     var parsed;
     try { parsed = JSON.parse(block.text); } catch (e) { throw new Error("Claude's answer couldn't be read."); }
-    var used = MODELS[data.model] || MODELS[model];
-    var cost = data.usage ? ((data.usage.input_tokens || 0) * used.input + (data.usage.output_tokens || 0) * used.output) / 1e6 : 0;
-    return { result: parsed, cost: cost, model: data.model || model };
+    return { result: parsed, cost: costOf(data, model), model: data.model || model };
   }
   // Claude's reading in place of the built-in one, keeping pay and location from the rules
   function merge(base, ai) {
@@ -525,7 +550,7 @@
   }
 
   root.Fit = {
-    analyze: analyze, askClaude: askClaude, merge: merge, parsePay: parsePay, yourYears: yourYears, terms: terms,
+    analyze: analyze, askClaude: askClaude, send: send, costOf: costOf, merge: merge, parsePay: parsePay, yourYears: yourYears, terms: terms,
     LEVELS: LEVELS, MODELS: MODELS, DEFAULT_MODEL: DEFAULT_MODEL, estimate: estimate, money: money, technicalLabel: technicalLabel, splitLines: splitLines
   };
 })(typeof window !== "undefined" ? window : globalThis);

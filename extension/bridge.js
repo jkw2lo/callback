@@ -2,6 +2,12 @@
 (function () {
   "use strict";
 
+  // After the extension is updated or reloaded, the copy already in an open board is cut off from it.
+  // background.js puts a fresh one in, and the old one keeps quiet.
+  function connected() { try { return !!chrome.runtime.id; } catch (e) { return false; } }
+  if (window.__callbackBridge && window.__callbackBridge()) return;
+  window.__callbackBridge = connected;
+
   var pageReady = false;
 
   function deliver() {
@@ -13,7 +19,7 @@
 
   window.addEventListener("message", function (e) {
     if (e.source !== window || e.origin !== location.origin || !e.data) return;
-    if (e.data.source !== "callback-page") return;
+    if (e.data.source !== "callback-page" || !connected()) return;
     if (e.data.type === "ready") {
       pageReady = true;
       deliver();

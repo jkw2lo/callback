@@ -389,7 +389,19 @@
       var path = url.pathname.replace(/\/+$/, "");
       // The posting, its form and its thank-you page are one job
       while (/\/(apply|application|confirmation|thanks|thank-you|thankyou|submitted|success|review)$/i.test(path)) path = path.replace(/\/[^/]+$/, "");
-      return (url.hostname.replace(/^www\./, "") + path).toLowerCase();
+      var host = url.hostname.replace(/^www\./, "").toLowerCase();
+      // Some sites show many jobs at one address, with the job's id after the "?". The same job's own page matches too.
+      var q = url.searchParams, id;
+      if (/(^|\.)linkedin\.com$/.test(host)) {
+        id = q.get("currentJobId") || (/\/jobs\/view\/(?:.*-)?(\d+)$/.exec(path) || [])[1];
+        if (id) return "linkedin.com/jobs/view/" + id.toLowerCase();
+      }
+      if (/(^|\.)indeed\.com$/.test(host)) {
+        id = q.get("vjk") || q.get("jk");
+        if (id) return "indeed.com/viewjob/" + id.toLowerCase();
+      }
+      id = q.get("gh_jid");
+      return (host + path + (id && path.indexOf(id) < 0 ? "/" + id : "")).toLowerCase();
     } catch (e) { return ""; }
   }
   function slug(s) { return norm(s).replace(/[^a-z0-9]+/g, ""); }

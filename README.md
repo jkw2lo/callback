@@ -107,6 +107,15 @@ application form opens on it by itself.
   lines are marked on the page in green, amber and red; hover one for its reason, or click it in the
   panel to scroll to it. The marks come off when you close the panel.
 
+- **The company:** a short summary, its category and size, funding or age when the posting says, and how well it
+  matches the fields you've worked in and the sizes and fields you want (My info → What you're looking for).
+
+**The company card** is read from the posting for free. Postings almost never give a headcount, so size usually
+comes from LinkedIn's page or a lookup. **Look up size, funding and reviews** (optional, on your Claude key) has
+Claude search the web for headcount, funding, headquarters, an employee review score and recent news, with links to
+its sources. It sends the company's name and how the posting describes it, and nothing about you. It searches up
+to three times, and results are kept for the 60 most recent companies. The company match doesn't change the fit score.
+
 **Built-in estimate:** free, instant and private. It matches each line against your work history, education,
 skills and summary. Everyday words are ignored, named tools and skills count most, and related wording
 earns partial credit ("policy" against your "governance", "catalogue" against "catalog"), with the note

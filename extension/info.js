@@ -122,11 +122,26 @@
           c.checked = pr.styles[k] !== false;
           return h("label", { cls: "check" }, c, h("span", { text: { remote: "Remote", hybrid: "Hybrid", onsite: "On-site" }[k] }));
         })))),
-      bound(pr, "places", "Places you'd work, separated by commas", { name: "prefs.places" }));
+      bound(pr, "places", "Places you'd work, separated by commas", { name: "prefs.places" }),
+      h("div", { cls: "field" }, h("span", { text: "Company sizes you'd join" }),
+        h.apply(null, ["div", { cls: "row" }].concat(Company.SIZES.map(function (s) {
+          var c = h("input", { type: "checkbox", "data-size": s.key, onchange: function (e) { if (e.target.checked) delete pr.sizes[s.key]; else pr.sizes[s.key] = false; Panel.saveProfile(); } });
+          c.checked = pr.sizes[s.key] !== false;
+          return h("label", { cls: "check", title: s.range }, c, h("span", { text: s.name }));
+        })))),
+      h("div", { cls: "field" }, h("span", { text: "Fields you want to work in (leave empty for any)" }),
+        h.apply(null, ["div", { cls: "row" }].concat(Company.CATEGORIES.map(function (name) {
+          var c = h("input", { type: "checkbox", "data-industry": name, onchange: function (e) {
+            pr.industries = pr.industries.filter(function (x) { return x !== name; }).concat(e.target.checked ? [name] : []);
+            Panel.saveProfile();
+          } });
+          c.checked = pr.industries.indexOf(name) >= 0;
+          return h("label", { cls: "check" }, c, h("span", { text: name }));
+        })))));
     return x.el;
   }
   function claudePart() {
-    var x = part("claude", "Claude analysis", "Optional. With your own Claude API key, the Fit tab can ask Claude for a line-by-line reading. It sends the posting with your work history, education, skills and summary, never your contact details or self-ID answers, and only when you press Analyze. Billing is on your key.");
+    var x = part("claude", "Claude analysis", "Optional. With your own Claude API key, the Fit tab can ask Claude for a line-by-line reading. It sends the posting with your work history, education, skills and summary, never your contact details or self-ID answers, and only when you press Analyze. Look up the company sends only the company's name and how the posting describes it. Billing is on your key.");
     chrome.storage.local.get("settings").then(function (r) {
       var s = r.settings || {};
       var key = h("input", { type: "password", autocomplete: "off", spellcheck: "false", placeholder: "sk-ant-…", "data-setting": "claudeKey" });

@@ -22,6 +22,14 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 
+// A board that was open before the extension was installed, updated or reloaded: connect it without a refresh
+chrome.runtime.onInstalled.addListener(async () => {
+  const url = await boardUrl();
+  for (const tab of await chrome.tabs.query({ url: url + "*" })) {
+    chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["bridge.js"] }).catch(() => {});
+  }
+});
+
 async function extract(tabId, frameId) {
   try {
     const [hit] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: ["extract.js"] });

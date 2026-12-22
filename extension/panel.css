@@ -107,6 +107,16 @@ details.part > summary { padding: 10px 12px; font-weight: 700; cursor: pointer; 
 .two .field { min-width: 0; }
 .entry { margin-top: 10px; padding: 2px 10px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .check { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.field .check input { display: inline-block; flex: none; width: auto; min-height: 0; padding: 0; }
+.field .row .check { margin-top: 0; }
+.field .row { gap: 6px 14px; margin-top: 4px; }
+/* the company */
+.co-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.co-head .chip { flex: none; }
+.co-summary { margin-top: 6px; }
+.co-fact { margin-top: 8px; }
+.co-sources a { color: inherit; }
+.co-sources { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 /* fit report */
 .report .rp-head { margin-bottom: 8px; }
 .rp-title { font-size: 15px; font-weight: 700; }

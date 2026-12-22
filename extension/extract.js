@@ -142,7 +142,45 @@
     while (parts.length && JOB_SITES.test(parts[parts.length - 1])) parts.pop();
     return { title: parts[0] || "", company: parts.length > 1 ? parts[parts.length - 1] : "" };
   }
+  // On LinkedIn signed in, the job's own header comes right before its description, after the list of other jobs
+  function aboutHeading() {
+    return Array.prototype.filter.call(document.querySelectorAll("h1,h2,h3,h4,span,p,div,strong"), function (el) {
+      return el.children.length <= 2 && el.textContent.length <= 60 && /^about the job:?$/i.test(line(el.textContent));
+    });
+  }
+  function lastBefore(mark, selector) {
+    var found = "";
+    document.querySelectorAll(selector).forEach(function (el) {
+      var t = line(el.innerText);
+      if (t && t.length <= 160 && el.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING) found = t;
+    });
+    return found;
+  }
+  function onLinkedIn(selector) {
+    var mark = /(^|\.)linkedin\.com$/.test(location.hostname) && aboutHeading()[0];
+    return mark ? lastBefore(mark, selector) : "";
+  }
+  // What the page says about the employer besides the description: LinkedIn shows its industry and size
+  function employer(data) {
+    var org = (data && typeof data.hiringOrganization === "object" && data.hiringOrganization) || {};
+    var count = org.numberOfEmployees;
+    if (count && typeof count === "object") count = count.value || (count.minValue && count.maxValue ? count.minValue + "-" + count.maxValue : "");
+    var out = { size: count ? count + " employees" : "", industry: plain((data && data.industry && [].concat(data.industry)[0]) || ""), about: plain(org.description).slice(0, 600) };
+    if (/(^|\.)linkedin\.com$/.test(location.hostname)) {
+      var text = document.body.innerText || "";
+      var row = /(?:^|\n)([^\n·•]{0,80}?)\s*[·•\n]?\s*(\d[\d,]*(?:\s?[-–]\s?\d[\d,]*|\+)) employees\b/.exec(text);
+      if (row) {
+        out.size = row[2] + " employees";
+        if (/^[A-Z][A-Za-z ,&/-]{3,70}$/.test(line(row[1]))) out.industry = out.industry || line(row[1]);
+      }
+      var listed = /(?:^|\n)Industries\n+([^\n]{3,80})/.exec(text);
+      if (listed && !out.industry) out.industry = line(listed[1]);
+    }
+    return out;
+  }
   function pageTitle() {
+    var here = onLinkedIn('h1,a[href*="/jobs/view/"]');
+    if (here) return here;
     return firstText([
       ".job-details-jobs-unified-top-card__job-title", ".topcard__title",
       '[data-automation-id="jobPostingHeader"]', ".posting-headline h2",
@@ -155,6 +193,8 @@
       '[data-testid="inlineHeader-companyName"]', '[data-company-name]'
     ], 120);
     if (named) return named;
+    var linked = onLinkedIn('a[href*="/company/"]');
+    if (linked) return linked;
     var site = meta("og:site_name");
     return JOB_SITES.test(site) ? "" : site;
   }
@@ -172,6 +212,20 @@
     var hit = range.exec(text);
     return hit ? line(hit[0]).replace(/\s?(-|–|—|to)\s?/, "–") : "";
   }
+  // LinkedIn signed in: class names are scrambled and other jobs are listed alongside, but the description
+  // sits under "About the job". Take the smallest part of the page that holds that heading and its text.
+  function aboutTheJob() {
+    var best = "";
+    aboutHeading().forEach(function (el) {
+      for (var up = el.parentElement; up && up !== document.body && up.tagName !== "MAIN"; up = up.parentElement) {
+        var t = (up.innerText || "").trim();
+        if (t.length < JD_MIN) continue;
+        if (t.length > best.length) best = t;
+        return;
+      }
+    });
+    return best;
+  }
   function descriptionBlock() {
     var groups = [
       '[data-automation-id="jobPostingDescription"],#job-details,.jobs-description__content,#jobDescriptionText,.job__description,.posting-page .content,#content',
@@ -180,6 +234,9 @@
       'article,main,[role="main"]'
     ];
     for (var i = 0; i < groups.length; i++) {
+      if (i === 1) { var about = aboutTheJob(); if (about) return about; }
+      // LinkedIn's search page before the job has loaded: what's there is the list of other jobs
+      if (i === 3 && /(^|\.)linkedin\.com$/.test(location.hostname) && !/^\/jobs\/view\//.test(location.pathname)) return "";
       var best = "";
       document.querySelectorAll(groups[i]).forEach(function (el) {
         var t = (el.innerText || "").trim();
@@ -210,6 +267,7 @@
     title: title.slice(0, 160),
     location: ((data && postingLocation(data)) || pageLocation()).slice(0, 120),
     pay: ((data && postingPay(data)) || pagePay(selected || block || description)).slice(0, 80),
-    jd: (selected || (description.length >= JD_MIN ? description : block || description)).slice(0, MAX_JD)
+    jd: (selected || (description.length >= JD_MIN ? description : block || description)).slice(0, MAX_JD),
+    employer: employer(data)
   };
 })();

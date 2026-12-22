@@ -227,6 +227,21 @@ try {
   await board.locator("#jobClose").click();
   await wd.close();
 
+  section("A board left open while the extension reloads");
+  const reached = () => sw.evaluate(() => chrome.storage.local.get("boardJobs").then((r) => (r.boardJobs || []).length));
+  await board.evaluate(() => window.postMessage({ source: "callback-page", type: "jobs", jobs: [] }, location.origin));
+  await sw.evaluate(async (u) => {
+    const [tab] = await chrome.tabs.query({ url: u + "*" });
+    // stand in for the cut-off copy, then connect the way background.js does
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => { window.__callbackBridge = () => false; } });
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["bridge.js"] });
+  }, BOARD);
+  await board.evaluate(() => window.postMessage({ source: "callback-page", type: "jobs", jobs: [{ tag: "abc123", company: "Reconnected" }] }, location.origin));
+  await board.waitForTimeout(300);
+  eq("a fresh copy of the link takes over", await reached(), 1);
+  await board.reload();
+  await board.waitForSelector("[data-job]");
+
   section("Duplicates");
   const again = "https://www.linkedin.com/jobs/search/?currentJobId=999&utm_source=y";
   await context.route(again, (r) => r.fulfill({ contentType: "text/html; charset=utf-8", body: FIXTURES[url] }));
@@ -256,6 +271,12 @@ try {
   await rightClick("https://careers.selected.example/job", { selectionText: "flattened" });
   await board.waitForTimeout(400);
   eq("doesn't replace the job you're reviewing", await form(board, "company"), "Initech");
+  check("...and says another is waiting", await board.locator("#queueNote").isVisible() && (await board.locator("#queueNote").textContent()).includes("Selected Co"), await board.locator("#queueNote").textContent());
+  let asked = "";
+  board.once("dialog", (d) => { asked = d.message(); d.dismiss(); });
+  await board.keyboard.press("Escape");
+  await board.waitForTimeout(150);
+  check("Escape asks before discarding, and No keeps it", asked.startsWith("Discard this job?") && await board.locator("#jobDialog[open]").count() === 1, asked);
   await board.locator("#jobSave").click();
   await board.waitForSelector("#linkSection:not([hidden])");
   await board.locator("#jobClose").click();
