@@ -165,22 +165,31 @@
   }
 
   // ---------- the description ----------
+  // "role" is a write-up of the job: only its lines about you are duties. It comes before "about".
   var HEADINGS = [
+    ["role", /^about (the|this) (role|job|position|opportunity)\b/],
     ["pref", /^(preferred( qualifications)?|nice[- ]to[- ]haves?|bonus( points)?|pluses|it('s| is|'d be) (a )?(plus|great|bonus)|extra credit|preferred skills|strong candidates (may|might) also|you might also|ideally you('ll)? also|even better)\b/],
-    ["req", /^(requirements?|qualifications?|minimum qualifications?|basic qualifications?|required|must[- ]haves?|what you('ll)? (bring|need|have)|who you are|you have|you are|about you|skills|what we('re)? looking for|what we need|you may be a good fit|you('ll| will)? (be|are)? ?a (great|good) fit|you might thrive|ideal candidate|the ideal candidate|you should|we('d| would) love|we('re| are) looking for)\b/],
+    ["req", /^(requirements?|qualifications?|minimum qualifications?|basic qualifications?|required|must[- ]haves?|what you('ll)? (bring|need|have)|who you are|you have|you are|about you|skills|what we('re| are)? look(ing)? for|who we('re| are) looking for|what we need|(ideally,? )?you('ll| will| should)? have|you may be a good fit|you('ll| will)? (be|are)? ?a (great|good) fit|you might thrive|ideal candidate|the ideal candidate|you should|we('d| would) love|we('re| are) looking for)\b/],
     ["resp", /^(responsibilities|what you('ll)? do|the role|your role|in this role|day[- ]to[- ]day|key responsibilities|what you will do|duties|the job|you will|you'll|what you'll work on|what you'll own|your impact|the opportunity)\b/],
     ["skip", /^(benefits|perks|what we offer|compensation|salary|pay|annual salary|about\b|who we are|our (mission|values|culture|team|story)|equal (employment )?opportunity|eeo|diversity|how to apply|location|logistics|the team|why join|why (you'll love|work)|life at|how we('re| are) different|come work with us|visa|deadline|role[- ]specific (policy|location)|interview process)\b/]
   ];
   // Legal text, and where the job is (the Location tile covers that)
-  var BOILER = /equal opportunity|regardless of (race|age)|reasonable accommodation|e-?verify|privacy (policy|notice)|background check|at[- ]will|\b(is|are) based in\b|\bthis role is (located|based)|\b(days|times) (a|per) week in (the|our) office|\brelocation\b/i;
+  var BOILER = /equal opportunity|regardless of (race|age)|reasonable accommodation|e-?verify|privacy (policy|notice)|background check|at[- ]will|\b(is|are) based in\b|\bthis role is (located|based)|\b(days|times) (a|per) week in (the|our) office|\brelocation\b|^\W*location\s*:|^read (more )?about\b/i;
+  var ABOUT_THEM = /^(about|who we are|our|the team|life at)\b/;
   // "Requirements" or "What you'll bring:" - short, or ending in a colon, never a sentence
   function headingOf(line) {
     var raw = line.replace(/^[•\-–*\s]+/, "").trim();
-    var t = lower(raw).replace(/[:]\s*$/, "").trim();
+    var t = lower(raw).replace(/[‘’]/g, "'").replace(/[:]\s*$/, "").trim();
     var colon = /:\s*$/.test(raw);
     if (t.length > 60 || /[.!?]/.test(t) || (!colon && t.split(/\s+/).length > 5)) return "";
     for (var i = 0; i < HEADINGS.length; i++) if (HEADINGS[i][1].test(t)) return HEADINGS[i][0];
     return "";
+  }
+  // A paragraph that ends by introducing a list: "...our platform. Ideally, you will have:"
+  function leadIn(line) {
+    if (!/:\s*$/.test(line)) return "";
+    var last = line.split(/[.!?]\s*(?=[A-Z])/).pop();
+    return last === line ? "" : headingOf(last);
   }
   function splitLines(jd) {
     return String(jd || "").split(/\n+/).map(function (l) { return l.replace(/\s+/g, " ").trim(); }).filter(Boolean).slice(0, 240);
@@ -194,6 +203,12 @@
     return sorted.map(function (k) { return shown[k] || k; }).join(", ");
   }
   function readLines(jd, p, posting) {
+    var lines = judgeLines(jd, p, posting, false);
+    // Nothing to judge: the headings weren't ones we know, so an "About us" may have swallowed the rest.
+    // Read again, picking out lines that sound like requirements. Benefits and the like stay skipped.
+    return lines.some(function (l) { return WEIGHT[l.kind]; }) ? lines : judgeLines(jd, p, posting, true);
+  }
+  function judgeLines(jd, p, posting, loose) {
     var company = {};
     terms((posting && posting.company) || "").forEach(function (w) { company[w] = true; });
     var have = corpusOf(p);
@@ -203,8 +218,11 @@
     return splitLines(jd).map(function (text, i) {
       shown = {}; // notes quote this line's own words
       var head = headingOf(text);
-      if (head) { section = head; return { i: i, text: text, kind: "heading", verdict: "", note: "" }; }
-      var kind = section;
+      if (loose && head === "skip" && ABOUT_THEM.test(lower(text))) section = "";
+      else if (head) section = head;
+      if (head) return { i: i, text: text, kind: "heading", verdict: "", note: "" };
+      var kind = section === "role" ? (/\byou(r|rself)?\b/i.test(text) ? "resp" : "other") : section;
+      section = leadIn(text) || section;
       if (BOILER.test(text) || text.length < 20) kind = "skip";
       // Outside a known section, only short or bulleted lines that ask for something
       if (!kind) kind = (CUES.test(text) || YEARS.test(text)) && (/^[•\-–*]/.test(text) || text.length < 220) ? "req" : "other";

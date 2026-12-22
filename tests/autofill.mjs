@@ -151,6 +151,16 @@ export const FORMS = {
     '<p>The pay range for this role is $150,000 - $180,000 per year.</p>' +
     '<p>We are an equal opportunity employer and value diversity at our company.</p></div>'),
 
+  // A company's own careers page: a one-line stub as its job data, "About the role" and "What we look for"
+  // as headings, and a list introduced at the end of a paragraph
+  "https://jobs.lever.co/basis/strategist": page('<title>Strategist | Careers at Basis</title><script type="application/ld+json">{"@type":"JobPosting","title":"Strategist","description":"Strategist at Basis. Help us build.","hiringOrganization":{"name":"Basis"}}</scr' + 'ipt>',
+    '<main><h1>Strategist</h1><h2>About Basis</h2><p id="us">Basis builds agents that do real work for some of the largest accounting firms in the world.</p>' +
+    '<h2>About the role</h2><p id="intro">Over the last two decades, software deployment has moved from on-prem to SaaS to bespoke platforms.</p>' +
+    '<p>You will be the face of Basis for your accounts.<br>You will also give feedback to our Engineering team on the platform.Ideally, you will have the following experience:</p>' +
+    '<ul><li id="yrs">15+ years at a fast-paced SaaS startup, working with customers on onboarding</li></ul>' +
+    '<h2>What we look for</h2><ul><li id="k8s">Skilled at running Kubernetes and Terraform for customers</li></ul>' +
+    '<h2>Benefits at Basis</h2><ul><li id="ben">Premium medical, dental and vision coverage, and a 401k plan</li></ul><p>$100K – $250K</p></main>'),
+
   // A posting embedded from a portal: the form is in a frame
   "https://careers.embedded.example/job": page("<title>Careers</title>", '<h1>Careers</h1><iframe id="f" src="https://job-boards.greenhouse.io/embedded/jobs/1" style="width:100%;height:500px"></iframe>'),
   "https://job-boards.greenhouse.io/embedded/jobs/1": page("<title>Job</title>", '<form><label for="e">Email</label><input id="e"></form>')
@@ -654,6 +664,22 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
   check("marks can be turned off", true);
   await post.panel.locator("#markToggle").check();
   await post.form.waitForFunction(() => document.querySelectorAll("[data-callback-fit]").length > 0);
+
+  section("Fit: headings on a company's own page");
+  const own = await open("https://jobs.lever.co/basis/strategist");
+  await own.panel.waitForFunction(() => FitPanel.state.marked > 0, null, { timeout: 8000 });
+  const kinds = await own.panel.evaluate(() => Object.fromEntries(FitPanel.state.report.lines.map((l) => [l.text.slice(0, 12), l.kind])));
+  check("it gives a fit score", /^\d+%$/.test(await own.panel.locator("#fitScore").textContent()));
+  eq("a list introduced mid-paragraph is requirements", kinds["15+ years at"], "req");
+  eq('"What we look for" is requirements', kinds["Skilled at r"], "req");
+  check("company, background and benefits lines aren't judged", kinds["Basis builds"] === "skip" && kinds["Over the las"] === "other" && kinds["Premium medi"] === "skip", kinds);
+  eq("pay is found when the job data is only a stub", await own.panel.evaluate(() => FitPanel.state.posting.pay), "$100K–$250K");
+  const kindOf = (jd, text) => own.panel.evaluate(([j, t]) => Fit.analyze({ title: "x", company: "", location: "", pay: "", jd: j }, Panel.profile()).lines.find((l) => l.text === t).kind, [jd, text]);
+  const ask = "Experience managing enterprise software onboarding";
+  eq("a heading with a curly apostrophe is known", await kindOf("About us\nWe make software.\nWhat we\u2019re looking for\n" + ask, ask), "req");
+  eq("unknown headings still leave requirement lines", await kindOf("About Acme\nWe make software.\nThe kind of person we want\n" + ask, ask), "req");
+  eq("...but not benefits", await kindOf("About Acme\nWe make software.\nBenefits\n" + ask, ask), "skip");
+  await closeAll(own);
 
   section("Fit: Claude's reading");
   check("without a key, it explains the option", (await post.panel.locator("#claudeCard").textContent()).includes("your own Claude API key"));

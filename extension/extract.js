@@ -209,7 +209,7 @@
     company: company.slice(0, 120),
     title: title.slice(0, 160),
     location: ((data && postingLocation(data)) || pageLocation()).slice(0, 120),
-    pay: ((data && postingPay(data)) || pagePay(selected || description || block)).slice(0, 80),
+    pay: ((data && postingPay(data)) || pagePay(selected || block || description)).slice(0, 80),
     jd: (selected || (description.length >= JD_MIN ? description : block || description)).slice(0, MAX_JD)
   };
 })();
