@@ -99,6 +99,8 @@ application form opens on it by itself.
 
 - **Fit score and callback chance:** how much of what the job asks your saved experience covers,
   with requirements counting most, and a rough Low, Medium or High chance of a callback.
+- **Visa sponsorship:** a red **DOES NOT SPONSOR** flag above the score when the posting says so, with its own
+  words. It also flags jobs limited by citizenship, and ones that sponsor or may not. The fit score doesn't change.
 - **Pay:** the job's range drawn against yours (set it under My info → What you're looking for).
 - **Level:** where the job sits from Entry to Director+, against your level, with the years it asks for.
 - **How technical:** from the tools and skills it names.

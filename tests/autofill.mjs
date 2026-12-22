@@ -159,7 +159,7 @@ export const FORMS = {
     '<p>You will be the face of Basis for your accounts.<br>You will also give feedback to our Engineering team on the platform.Ideally, you will have the following experience:</p>' +
     '<ul><li id="yrs">15+ years at a fast-paced SaaS startup, working with customers on onboarding</li></ul>' +
     '<h2>What we look for</h2><ul><li id="k8s">Skilled at running Kubernetes and Terraform for customers</li></ul>' +
-    '<h2>Benefits at Basis</h2><ul><li id="ben">Premium medical, dental and vision coverage, and a 401k plan</li></ul><p>$100K – $250K</p></main>'),
+    '<h2>Benefits at Basis</h2><ul><li id="ben">Premium medical, dental and vision coverage, and a 401k plan</li></ul><p>$100K – $250K</p><p>Please note we are unable to provide relocation or visa sponsorship for this position.</p></main>'),
 
   // LinkedIn signed in: scrambled class names, a long list of other jobs first, and picking another
   // job changes the address before the description
@@ -700,6 +700,30 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
   await only("...but a job about benefits still asks for them", "Acme", ["Requirements", hr, real], [hr, real]);
   await only("headings with emoji and trailing dots are known", "Acme", ["About us", "We make software for people everywhere.", "\u2705 You have...", real]);
   await closeAll(own);
+
+  section("Fit: visa sponsorship");
+  const vs = await open("https://jobs.lever.co/basis/strategist");
+  await vs.panel.evaluate(() => Panel.showView("fit"));
+  await vs.panel.waitForSelector("#sponsorFlag", { timeout: 8000 });
+  const flag = await vs.panel.locator("#reportCard #sponsorFlag").textContent();
+  check("a posting that won't sponsor is flagged, in its own words", flag.includes("DOES NOT SPONSOR") && flag.includes("unable to provide relocation or visa sponsorship"), flag);
+  await vs.panel.locator("#reportCard").screenshot({ path: join(RESULTS, "panel-sponsor.png") });
+  const said = {
+    no: ["This position requires authorization to work in the United States without employer sponsorship now or in the future.", "Work authorization is required (CPT/OPT is accepted); visa sponsorship is unavailable", "NO VISA and NO RELOCATION SUPPORT",
+      "We do not offer sponsorship.", "Acme does not sponsor H-1B visas at this time.", "We\u2019re unable to sponsor or take over sponsorship of an employment visa.", "Applicants must be authorized to work in the U.S. We will not sponsor visas.", "Visa sponsorship: No", "Visa sponsorship\nNot available",
+      "Candidates must be authorized to work in the U.S. without the need for current or future visa sponsorship.", "Sponsorship is not available for this role."],
+    citizens: ["This position is restricted to US citizens or lawful permanent residents due to legal requirements.", "Must be a U.S. citizen", "U.S. citizenship is required to access classified information."],
+    maybe: ["We may not be able to sponsor visas for this role."],
+    some: ["We do sponsor visas! However, we aren't able to successfully sponsor visas for every role and every candidate."],
+    yes: ["Visa sponsorship: We do sponsor visas!", "Visa sponsorship is available for this role."],
+    "": ["We are an equal opportunity employer regardless of race, citizenship or disability.", "You will find executive sponsors and win sponsorship for conferences.", "Not just events: you'll own sponsorship deals.", "Do you now or in the future require visa sponsorship?",
+      "If you require visa sponsorship, tell your recruiter.", "Experience with Visa Core rules", "You must be authorized to work in the United States.", "A security clearance is a plus"]
+  };
+  for (const [want, list] of Object.entries(said)) {
+    const got = await vs.panel.evaluate((l) => l.map((t) => (Fit.sponsorship(t) || { state: "" }).state), list);
+    eq("wording that means " + (want || "nothing either way"), JSON.stringify(list.filter((_, i) => got[i] !== want)), "[]");
+  }
+  await closeAll(vs);
 
   section("Fit: the company");
   const co = await open("https://jobs.lever.co/basis/strategist");

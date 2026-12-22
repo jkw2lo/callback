@@ -119,6 +119,10 @@ details.part > summary { padding: 10px 12px; font-weight: 700; cursor: pointer; 
 .co-sources { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 /* fit report */
 .report .rp-head { margin-bottom: 8px; }
+.sponsor { display: flex; gap: 8px; margin: 8px 0 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
+.sponsor > div { min-width: 0; }
+.sponsor.bad { border-color: var(--gap); background: color-mix(in srgb, var(--gap) 12%, transparent); }
+.sponsor.warn { border-color: var(--partial); background: color-mix(in srgb, var(--partial) 12%, transparent); }
 .rp-title { font-size: 15px; font-weight: 700; }
 .rp-hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .hero-wrap { display: flex; align-items: baseline; gap: 6px; }

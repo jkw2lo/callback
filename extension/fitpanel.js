@@ -225,6 +225,17 @@
     d.open = open;
     return d;
   }
+  // Sponsorship, in the posting's own words, above the score so it's the first thing you see
+  function sponsorFlag(r) {
+    var say = { no: ["bad", "DOES NOT SPONSOR"], citizens: ["bad", "CITIZENSHIP RESTRICTED"], maybe: ["warn", "May not sponsor this role"], some: ["warn", "Sponsors visas, but not every role"], yes: ["good", "Sponsors visas"] };
+    if (!r.sponsor) {
+      if ((Panel.profile().answers || {}).sponsorship !== "yes") return null;
+      return h("div", { id: "sponsorFlag" }, verdictLine("unknown", "The posting doesn't mention visa sponsorship"));
+    }
+    var s = say[r.sponsor.state];
+    return h("div", { cls: "sponsor " + s[0], id: "sponsorFlag" }, h("span", { cls: "v-icon", "aria-hidden": "true", text: STATE[s[0]] }),
+      h("div", {}, h("b", { text: s[1] }), h("div", { cls: "small", text: "\u201c" + r.sponsor.quote + "\u201d" })));
+  }
   function report(r) {
     var box = document.createDocumentFragment();
     var fitCls = r.fit == null ? "neutral" : r.fit >= 70 ? "good" : r.fit >= 45 ? "partial" : "gap";
@@ -238,6 +249,7 @@
       h("div", { cls: "rp-head" },
         h("div", { cls: "rp-title", text: r.posting.title || "This job" }),
         h("div", { cls: "small muted", text: [r.posting.company, source].filter(Boolean).join(" · ") })),
+      sponsorFlag(r),
       h("div", { cls: "rp-hero" },
         h("div", { cls: "hero-wrap" }, h("span", { cls: "hero", id: "fitScore", text: r.fit == null ? "–" : r.fit + "%" }), h("span", { cls: "hero-label", text: "fit" })),
         h("div", { cls: "tile callback" }, h("div", { cls: "tile-label", text: "Callback chance" }),

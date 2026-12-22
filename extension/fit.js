@@ -388,6 +388,42 @@
   }
 
   // posting: { title, company, location, pay, jd, url }
+  // Whether the posting says it sponsors visas. Sponsoring also means events and executives, so a
+  // sentence only counts when it's clearly about working there.
+  var VISA = /\bvisas?\b|\bimmigration\b|\bh-?1-?b\b|\bwork (permit|authori[sz]ation)|\bemployment authori[sz]ation|\bauthori[sz](ed|ation) to work|\bright to work|\b(employer|company|employment)[- ]sponsor/i;
+  var SPONSOR = /\bsponsor(s|ed|ing|ship)?\b/i;
+  var REFUSES = [
+    /\b(no|not|cannot|can't|won't|don't|doesn't|unable|neither|nor|never)\b[^.;]{0,70}\bsponsor(s|ing|ship)?\b/i,
+    /\bwithout\b[^.;,]{0,60}\bsponsorship\b/i,
+    /\bsponsorship\b[^.;?]{0,60}\b(not|isn't|unavailable|cannot|can't|won't)\b/i,
+    /\bsponsorship( is)?( available| offered| provided)?\s*[:\u2013\u2014-]\s*(no|none|not|n\/a)\b/i,
+    /\bno visas?\b/i
+  ];
+  // Plain enough to count even when the sentence doesn't mention visas
+  var PLAINLY = /\b(no sponsorship\b(?! (fees?|packages?|experience))|(does not|do not|doesn't|don't|will not|won't|cannot|can't|not able to|unable to) (currently |presently )?((offer|provide) (any )?sponsorship\b|sponsor (candidates|applicants|employees|individuals|anyone))|sponsorship (is )?(not|unavailable)\b( (available|offered|provided))?)/i;
+  var NOT_ALWAYS = /\b(every|all|most|certain|some)\b[^.;]{0,30}\b(roles?|positions?|candidates?|applicants?|cases|locations?)\b|\b(may|might) not\b|\bcase[- ]by[- ]case\b|\bguarantee/i;
+  var OFFERS = /\b(we|do|does|will|can|happy to|able to) (\w+ )?sponsor\b|\b(offers?|provides?|offering|providing)\b[^.;]{0,40}\bsponsorship\b|\bsponsorship\b[^.;?]{0,25}\b(is |are )?(available|offered|provided|yes)\b/i;
+  var CITIZENS = /\b(restricted|limited|only open|open only) to\b[^.;]{0,30}\b(citizens|nationals|(us|united states) persons)\b|\bmust (be|hold)\b[^.;]{0,25}\b(citizens?|citizenship|(us|united states) persons?)\b|\bcitizenship\b( is)? \(?required\b|\b(requires?|required:?) (us|united states) citizenship\b|\b(citizens|green card holders) only\b/i;
+  function sponsorship(jd) {
+    var text = String(jd || "").replace(/[\u2018\u2019]/g, "'").replace(/\bU\.S\.(A\.)?(?=\s+[A-Z])(?!\s+(Citizen|Person|National|Permanent|Government|Work|Visa))/g, "US.").replace(/\bU\.S\.(A\.)?/g, "US")
+      .replace(/^([^\n]{0,20}\bsponsorship)\s*:?[ \t]*\n+(?=\s*(no|not|none|yes|available|unavailable)\b)/gim, "$1: ");
+    var found = {};
+    text.split(/\n|(?<=[.!?])\s+/).forEach(function (s) {
+      s = s.replace(/^[\u2022*\u2013\s-]+/, "").trim();
+      if (!s || /\?$/.test(s)) return;
+      var state = "";
+      if (SPONSOR.test(s) || /\bno visas?\b/i.test(s)) {
+        if (PLAINLY.test(s) || (VISA.test(s) && REFUSES.some(function (re) { return re.test(s); }))) state = NOT_ALWAYS.test(s) ? "maybe" : "no";
+        else if (VISA.test(s) && OFFERS.test(s) && !/^if\b/i.test(s)) state = NOT_ALWAYS.test(s) ? "maybe" : "yes";
+      }
+      if (!state && CITIZENS.test(s) && !/regardless|without regard|prefer|discriminat|\bnot (be )?(required|limited|restricted)|a plus/i.test(s)) state = "citizens";
+      if (state && !found[state]) found[state] = s.length > 260 ? s.slice(0, 257).trim() + "\u2026" : s;
+    });
+    var first = ["no", "citizens", "maybe", "yes"].filter(function (k) { return found[k]; })[0];
+    if (first === "maybe" && found.yes) return { state: "some", quote: found.yes + " " + found.maybe };
+    return first ? { state: first, quote: found[first] } : null;
+  }
+
   function analyze(posting, p) {
     var prefs = p.prefs || {};
     var lines = readLines(posting.jd, p, posting);
@@ -414,6 +450,7 @@
       technical: technical,
       pay: pay, payVerdict: payVerdict(pay, prefs), prefs: { payMin: Number(prefs.payMin) || 0, payMax: Number(prefs.payMax) || 0 },
       place: place,
+      sponsor: sponsorship(posting.jd),
       callback: callbackOf(fit, jobLevel - youLevel, place.state === "bad", yearsGap)
     };
   }
@@ -550,7 +587,7 @@
   }
 
   root.Fit = {
-    analyze: analyze, askClaude: askClaude, send: send, costOf: costOf, merge: merge, parsePay: parsePay, yourYears: yourYears, terms: terms,
+    analyze: analyze, askClaude: askClaude, send: send, costOf: costOf, merge: merge, parsePay: parsePay, sponsorship: sponsorship, yourYears: yourYears, terms: terms,
     LEVELS: LEVELS, MODELS: MODELS, DEFAULT_MODEL: DEFAULT_MODEL, estimate: estimate, money: money, technicalLabel: technicalLabel, splitLines: splitLines
   };
 })(typeof window !== "undefined" ? window : globalThis);
