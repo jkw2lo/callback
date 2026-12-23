@@ -50,7 +50,7 @@ what it put in and what's left for you, with the reason ("Nothing saved fits", "
 yourself"). What it filled is outlined with dashes on the page. Click a row to change that field, or **Undo**
 to empty a text box or dropdown. It skips fields you've already answered, consent checkboxes and anything
 it isn't sure of, and picks up questions that only appear after an earlier answer. **Done reviewing**
-removes the outlines.
+removes the outlines. When the application moves to its next step, the review clears and **Fill the form** is ready for the new questions.
 
 To go field by field instead, click a field on the form, or press **Start at the first empty field**.
 
@@ -245,7 +245,7 @@ chrome.storage.local.set({ boardUrl: "http://127.0.0.1:8765/callback/" })
 ```
 
 Run the tests with `node tests/run.mjs`. They need Playwright's Chromium, and they drive the real extension. The parts run
-side by side; name one to run it alone (`board`, `forms`, `seen`, `site` or `fit`). `node tests/fit.mjs` covers matching and resume
+side by side; name one to run it alone (`board`, `forms`, `steps`, `seen`, `site` or `fit`). `node tests/fit.mjs` covers matching and resume
 reading with no browser, in under a second.
 
 ## Files
@@ -276,5 +276,5 @@ extension/            the Chrome extension
   fitpanel.js         the side panel's Fit tab
   jd.js               marks the job description's lines on the page
   profile.js          your saved info, and importing your resume
-tests/                end-to-end tests (autofill.mjs has the forms, seen.mjs the job lists), and fit.mjs for matching
+tests/                end-to-end tests (autofill.mjs has the forms, steps.mjs forms in steps and fields checked on leaving, seen.mjs the job lists), and fit.mjs for matching
 ```

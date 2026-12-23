@@ -14,12 +14,15 @@
   var fields = [];
   var current = null;
   var ids = new WeakMap();
+  var asked = new WeakMap(); // what each field asked when it got its id
   var nextId = 1;
   var lit = null;
   var marks = new Map(); // fields filled in one go, outlined until you finish reviewing
   var hush = 0;          // while filling in one go, your focus moving isn't you picking a field
   var watcher = null;
+  var watching = new WeakSet(); // the page, and each web component's inside
   var progressTimer = 0;
+  var progressEvery = 500;
   var peeked = new WeakMap();
 
   var CONTROLS = 'input,select,textarea,button,[contenteditable="true"],[role="combobox"],[role="radio"],[role="checkbox"]';
@@ -30,6 +33,24 @@
   function idOf(el) {
     if (!ids.has(el)) ids.set(el, nextId++);
     return ids.get(el);
+  }
+  // Going to the next step, some sites keep the same boxes and only change what they ask. That's a new
+  // question, so it gets a new id. A label that gains an error or a character count is still the same one.
+  function questionId(f) {
+    var el = f.el;
+    var now = {
+      name: el.name || "", idAttr: el.id || "",
+      label: f.type === "listbox" ? "" : labelOf(el, f.members.length > 1 ? f.members : null).toLowerCase().replace(/[\d\s\p{P}]+/gu, " ").trim()
+    };
+    var was = asked.get(el);
+    if (was) {
+      var relabelled = was.label && now.label ? now.label.indexOf(was.label) !== 0 && was.label.indexOf(now.label) !== 0 : was.idAttr !== now.idAttr;
+      if (was.name === now.name && !relabelled) { if (!was.label) was.label = now.label; return idOf(el); }
+      ids.delete(el);
+      peeked.delete(el);
+    }
+    asked.set(el, now);
+    return idOf(el);
   }
   function line(s) { return String(s == null ? "" : s).replace(/\s+/g, " ").trim(); }
   function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
@@ -143,7 +164,7 @@
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (el.matches(CONTROLS)) visit(el);
-      if (el.shadowRoot) walk(el.shadowRoot, visit);
+      if (el.shadowRoot) { watch(el.shadowRoot); walk(el.shadowRoot, visit); }
     }
   }
   function kindOf(el) {
@@ -221,7 +242,7 @@
       }
     });
 
-    found.forEach(function (f) { f.id = idOf(f.el); });
+    found.forEach(function (f) { f.id = questionId(f); });
     return found;
   }
 
@@ -363,7 +384,26 @@
   function progress() {
     fields = collect();
     var filled = fields.filter(function (f) { return valueOf(f) !== ""; }).length;
-    send({ type: "progress", total: fields.length, filled: filled });
+    if (current && !fields.some(function (f) { return f.id === current.id; })) { current = null; unlight(); } // it went with the last step
+    send({ type: "progress", total: fields.length, filled: filled, ids: fields.map(function (f) { return f.id; }) });
+  }
+  // The next step can arrive as new fields, or as ones that were there all along and are now shown
+  function watch(root) {
+    if (!watcher || watching.has(root)) return;
+    watching.add(root);
+    watcher.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden", "disabled", "open", "aria-hidden"] });
+  }
+  // Looks again shortly after a change. Changes that keep coming don't put it off, or a page with
+  // something always moving would never be looked at. A page that's slow to read is read less often.
+  function lookAgain() {
+    if (progressTimer || !port) return;
+    progressTimer = setTimeout(function () {
+      progressTimer = 0;
+      if (!port) return;
+      var began = performance.now();
+      progress();
+      progressEvery = Math.max(500, (performance.now() - began) * 10);
+    }, progressEvery);
   }
 
   // ---------- which field you're on ----------
@@ -470,6 +510,34 @@
     el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
     el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
   }
+  // Many forms take an answer, or check it, only when you leave its field. While you're in the side
+  // panel the page doesn't have the keyboard focus, and Chrome then moves focus without telling the
+  // page: no focus events, no blur events. So this says so whenever Chrome didn't.
+  function announce(el, types) {
+    types.forEach(function (t) { el.dispatchEvent(new FocusEvent(t, { bubbles: t === "focusin" || t === "focusout", composed: true, view: window })); });
+  }
+  function hasFocus(el) { return document.hasFocus() && el.getRootNode().activeElement === el; }
+  async function visit(el, act) {
+    var inside = hasFocus(el);
+    function came() { inside = true; }
+    function went() { inside = false; }
+    el.addEventListener("focus", came, true);
+    el.addEventListener("blur", went, true);
+    try {
+      el.focus({ preventScroll: true });
+      if (!inside) announce(el, ["focus", "focusin"]);
+      var result = await act();
+      await wait(20); // for the page to take the answer in before it's checked
+      if (inside) {
+        if (el.getRootNode().activeElement === el) el.blur();
+        if (inside) announce(el, ["blur", "focusout"]);
+      }
+      return result;
+    } finally {
+      el.removeEventListener("focus", came, true);
+      el.removeEventListener("blur", went, true);
+    }
+  }
   function bestLocal(list, want) {
     var w = line(want).toLowerCase();
     var texts = list.map(function (o) { return line(o.textContent).toLowerCase(); });
@@ -494,7 +562,6 @@
     var attempts = [text];
     var head = line(String(text).split(/,|\s[–—-]\s/)[0]);
     if (head && head !== text) attempts.push(head);
-    el.focus({ preventScroll: true });
     for (var a = 0; a < attempts.length; a++) {
       setNative(el, attempts[a]);
       el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: attempts[a] }));
@@ -524,12 +591,18 @@
     await wait(80);
     return { ok: true };
   }
-  async function put(f, msg) {
-    var el = f.el;
+  function put(f, msg) {
     var value = String(msg.value == null ? "" : msg.value);
+    var el = f.el;
+    if (f.type === "radio" || f.type === "checkbox" || f.type === "buttons") {
+      el = f.members.find(function (m) { return line(f.type === "buttons" ? m.textContent : optionText(m)) === line(value); });
+      if (!el) return Promise.resolve({ ok: false, reason: "no-option" });
+    }
+    return visit(el, function () { return enter(f, el, value); });
+  }
+  async function enter(f, el, value) {
     switch (f.type) {
       case "text": case "textarea": {
-        el.focus({ preventScroll: true });
         setNative(el, value);
         el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: value }));
         el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
@@ -537,7 +610,6 @@
         return { ok: el.value !== "" || value === "", reason: "refused" };
       }
       case "editable": {
-        el.focus({ preventScroll: true });
         document.execCommand("selectAll");
         document.execCommand("insertText", false, value);
         return { ok: line(el.textContent) !== "", reason: "refused" };
@@ -546,21 +618,16 @@
         var options = Array.prototype.slice.call(el.options);
         var want = options.find(function (o) { return line(o.text) === line(value); });
         if (!want) return { ok: false, reason: "no-option" };
-        el.focus({ preventScroll: true });
         setNative(el, want.value);
         fire(el);
         return { ok: el.selectedIndex === want.index, reason: "refused" };
       }
       case "radio": case "checkbox": case "buttons": {
-        var member = f.members.find(function (m) {
-          return line(f.type === "buttons" ? m.textContent : optionText(m)) === line(value);
-        });
-        if (!member) return { ok: false, reason: "no-option" };
-        if (f.type === "buttons") press(member);
+        if (f.type === "buttons") press(el);
         else {
-          member.click();
+          el.click();
           await wait(30);
-          if (f.type === "radio" && !isChecked(member)) press((member.labels && member.labels[0]) || member);
+          if (f.type === "radio" && !isChecked(el)) press((el.labels && el.labels[0]) || el);
         }
         return { ok: true };
       }
@@ -598,18 +665,19 @@
     }
   }
   // Only for what can be emptied again cleanly
-  function clear(f) {
+  async function clear(f) {
     if (f.type === "text" || f.type === "textarea") {
-      setNative(f.el, "");
-      f.el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "deleteContentBackward" }));
-      f.el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      await visit(f.el, function () {
+        setNative(f.el, "");
+        f.el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "deleteContentBackward" }));
+        f.el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      });
       return true;
     }
     if (f.type === "select") {
       var empty = Array.prototype.find.call(f.el.options, function (o) { return !o.value; });
       if (!empty) return false;
-      setNative(f.el, "");
-      fire(f.el);
+      await visit(f.el, function () { setNative(f.el, ""); fire(f.el); });
       return true;
     }
     return false;
@@ -621,6 +689,8 @@
     unlight();
     Array.from(marks.keys()).forEach(unmark);
     if (watcher) { watcher.disconnect(); watcher = null; }
+    clearTimeout(progressTimer);
+    progressTimer = 0;
   }
   function onMessage(msg) {
     if (!msg) return;
@@ -651,9 +721,12 @@
     } else if (msg.type === "clear") {
       fields = collect();
       var c = fields.find(function (x) { return x.id === msg.fieldId; });
-      var cleared = !!c && clear(c);
-      send({ type: "cleared", reqId: msg.reqId, ok: cleared });
-      progress();
+      hush++;
+      Promise.resolve(!!c && clear(c)).catch(function () { return false; }).then(function (cleared) {
+        setTimeout(function () { hush--; }, 50);
+        send({ type: "cleared", reqId: msg.reqId, ok: cleared });
+        progress();
+      });
     } else if (msg.type === "mark") {
       fields = collect();
       fields.forEach(function (x) { if (msg.fieldIds.indexOf(x.id) >= 0) mark(x); });
@@ -684,14 +757,12 @@
     next.onDisconnect.addListener(function () { void chrome.runtime.lastError; if (port === next) stop(); });
     next.onMessage.addListener(onMessage);
     send({ type: "page", url: location.href, title: document.title, top: window === window.top });
-    progress();
-    if (!watcher && document.body) {
-      watcher = new MutationObserver(function () {
-        clearTimeout(progressTimer);
-        progressTimer = setTimeout(function () { if (port) progress(); }, 500);
-      });
-      watcher.observe(document.body, { childList: true, subtree: true });
+    if (!watcher) {
+      watcher = new MutationObserver(lookAgain);
+      watching = new WeakSet();
+      watch(document);
     }
+    progress();
     var focused = document.activeElement;
     if (focused && focused !== document.body) {
       var f = fieldFor(focused);
@@ -702,12 +773,15 @@
 
   function onFocus(e) {
     if (!port || hush) return;
-    fields = collect();
+    progress();
     var f = fromEvent(e);
     if (f && (!current || current.id !== f.id)) setCurrent(f);
   }
   document.addEventListener("focusin", onFocus, true);
   document.addEventListener("click", onFocus, true);
+  // A step that fades or slides in can't be filled until it has
+  document.addEventListener("transitionend", lookAgain, true);
+  document.addEventListener("animationend", lookAgain, true);
   // Something you typed or chose yourself: the panel may offer to remember it
   document.addEventListener("change", function (e) {
     if (!port || !e.isTrusted) return;

@@ -388,7 +388,9 @@
     clearTimeout(timer);
     timer = setTimeout(function () {
       if (S.view === "fit") return read(false);
-      // A posting with no form: open on its report card, once per page
+      // A posting with no form: open on its report card, once per page. Between the steps of a form
+      // there can be no fields for a moment, and that isn't a posting.
+      if (S.formKey && S.formKey === Links.keyFor(S.pageUrl)) return;
       if (S.view === "fill" && !S.field && !S.review && Panel.formFields() === 0 && !F.autoShown[S.pageUrl] && Panel.profile().jobs.length) {
         F.autoShown[S.pageUrl] = true;
         read(false).then(function () {

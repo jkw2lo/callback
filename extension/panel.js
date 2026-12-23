@@ -19,6 +19,8 @@
     pageTitle: "",
     autoSave: true, // applications go on the board by themselves: see submit.js
     saving: null, // Save as Applied: { status: "saving" | "saved" | "failed", saved }
+    endIds: [],   // the fields there were when you reached the last one
+    formKey: "",  // the job whose form this tab last showed
     pass: null,   // filling in one go: { done, total, stopped }
     review: null  // what that filled and what it left: { filled: [], left: [] }
   };
@@ -103,7 +105,9 @@
       S.pending.forEach(function (entry, id) {
         if (entry.frameId === frameId && entry.resolve) { S.pending.delete(id); entry.resolve({ ok: false, reason: "gone" }); }
       });
-      if (S.frameId === frameId) { S.field = null; render(); }
+      if (S.frameId === frameId) S.field = null;
+      newStep();
+      render();
     });
     render();
   });
@@ -118,6 +122,33 @@
     return (id != null && S.frames.get(id)) || { total: 0, filled: 0 };
   }
 
+  function isGone(x) {
+    var frame = S.frames.get(x.frameId);
+    return !frame || (frame.ids || []).indexOf(x.field.id) < 0;
+  }
+  // Many applications go to the next step without loading a new page. What was true of the last
+  // step's fields goes with them, or the panel would still be reviewing those. Says if anything did.
+  function newStep() {
+    if (S.pass) return false;
+    var changed = false;
+    if (S.review) {
+      var all = S.review.filled.concat(S.review.left), gone = all.filter(isGone).length;
+      // Most of them, as a field or two can come and go within a step
+      if (all.length ? gone * 2 > all.length : bestFrame() != null) {
+        S.ports.forEach(function (p) { p.postMessage({ type: "unmark" }); });
+        S.review = null;
+        changed = true;
+      }
+    }
+    if (S.field && isGone({ frameId: S.frameId, field: S.field })) { S.field = null; changed = true; }
+    if (S.atEnd) {
+      S.frames.forEach(function (info, id) {
+        if ((info.ids || []).some(function (x) { return S.endIds.indexOf(id + ":" + x) < 0; })) { S.atEnd = false; changed = true; }
+      });
+    }
+    return changed;
+  }
+
   function onFrame(frameId, m) {
     if (m.type === "page") {
       var info = S.frames.get(frameId) || {};
@@ -128,9 +159,11 @@
     } else if (m.type === "progress") {
       var was = totals().total;
       var entry = S.frames.get(frameId) || {};
-      entry.total = m.total; entry.filled = m.filled;
+      entry.total = m.total; entry.filled = m.filled; entry.ids = m.ids;
       S.frames.set(frameId, entry);
-      if (!S.field && was !== totals().total) render(); else renderCount();
+      if (m.total) S.formKey = Links.keyFor(S.pageUrl);
+      if (newStep()) render();
+      else if (!S.field && was !== totals().total) render(); else renderCount();
     } else if (m.type === "field") {
       if (S.pass) return;
       var sameField = S.field && S.field.id === m.field.id && S.frameId === frameId;
@@ -147,6 +180,8 @@
     } else if (m.type === "end") {
       S.field = null;
       S.atEnd = true;
+      S.endIds = [];
+      S.frames.forEach(function (info, id) { (info.ids || []).forEach(function (x) { S.endIds.push(id + ":" + x); }); });
       if (S.remember && ++S.remember.age > 1) S.remember = null;
       render();
     } else if (m.type === "filled" || m.type === "scanned" || m.type === "cleared") {
@@ -257,7 +292,8 @@
   async function fillAll() {
     if (S.pass) return;
     var pass = S.pass = { done: 0, total: 0, stopped: false };
-    var review = S.review = { filled: [], left: [] };
+    // Pressed again on the same step, what it filled before is still there to check
+    var review = S.review = { filled: S.review ? S.review.filled.filter(function (x) { return !isGone(x); }) : [], left: [] };
     S.field = null;
     S.atEnd = false;
     S.result = null;
@@ -295,6 +331,7 @@
           pass.done++;
           if (res.ok) {
             linkSent(pick.value, "filled");
+            review.filled = review.filled.filter(function (x) { return !sameField(x, frameId, item.field); });
             review.filled.push({ field: item.field, frameId: frameId, value: pick.value, from: pick.label });
             if (isJobish(pick.key)) S.picks[Match.norm(item.field.section)] = Number(pick.key.split(".")[1]);
           } else {
@@ -690,9 +727,9 @@
     if (saved) view.append(saved);
     view.append(jobBar());
 
+    if ((S.field || S.review) && !S.pass) view.append(h("div", { cls: "row fillbar" }, fillAllButton(false), h("span", { cls: "small muted", text: "fills every field with a clear answer" })));
     if (S.field && !S.pass) {
       var f = S.field;
-      if (!S.review) view.append(h("div", { cls: "row fillbar" }, fillAllButton(false), h("span", { cls: "small muted", text: "fills every field with a clear answer" })));
       view.append(h("div", { cls: "card", id: "fieldCard" },
         S.review ? h("div", { cls: "row back" }, h("button", { cls: "btn ghost", type: "button", id: "backToReview", text: "‹ Back to review", onclick: function () { S.field = null; S.ports.forEach(function (p) { p.postMessage({ type: "drop" }); }); render(); } })) : null,
         questionHead(f), fieldBody(f), searchBox()));
@@ -701,7 +738,7 @@
     } else if (S.atEnd) {
       view.append(h("div", { cls: "card", id: "endCard" },
         h("h2", { text: "No more empty fields here" }),
-        h("p", { cls: "muted", text: "Look it over, attach your resume and submit it yourself. If there's another page, click its first field." }),
+        h("p", { cls: "muted", text: "Look it over, attach your resume and submit it yourself. If there's another page, you can fill it from here too." }),
         h("div", { cls: "row" }, fillAllButton(false), saveAppliedButton(false))));
     } else if (totals().total) {
       view.append(h("div", { cls: "card", id: "startCard" },

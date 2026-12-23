@@ -2,9 +2,10 @@
 // are served from fixtures at their real addresses, and Firebase is replaced by a stand-in.
 //
 //   node tests/run.mjs           everything: the parts below, side by side
-//   node tests/run.mjs board     one part: board, forms, seen, site or fit
+//   node tests/run.mjs board     one part: board, forms, steps, seen, site or fit
 //
-// fit is tests/fit.mjs, the matching and resume reading on their own, with no browser.
+// fit is tests/fit.mjs, the matching and resume reading on their own, with no browser. steps is
+// tests/steps.mjs, which has browsers of its own: it says why.
 //
 // Needs the board served at http://127.0.0.1:8765/callback/ (it starts a server if nothing is
 // there) and Playwright (PLAYWRIGHT=path/to/playwright/index.mjs, or a sibling project's copy).
@@ -29,7 +30,7 @@ const pw = process.env.PLAYWRIGHT || resolve(ROOT, "../photobook-studio/node_mod
 const { chromium } = await import(pathToFileURL(pw).href);
 
 mkdirSync(RESULTS, { recursive: true });
-const PARTS = ["board", "forms", "seen", "site", "fit"];
+const PARTS = ["board", "forms", "steps", "seen", "site", "fit"];
 const part = process.argv[2] || "";
 if (part && !PARTS.includes(part)) { console.error("No such part: " + part + ". Pick from " + PARTS.join(", ")); process.exit(2); }
 
@@ -61,9 +62,9 @@ if (!up) {
 }
 
 // With no part named, run them all at once, each in its own browser, sharing the server above
-if (!part || part === "fit") {
+if (!part || part === "fit" || part === "steps") {
   const runs = await Promise.all((part ? [part] : PARTS).map((name) => new Promise((ok) => {
-    const child = spawn(process.execPath, name === "fit" ? [join(HERE, "fit.mjs")] : [fileURLToPath(import.meta.url), name], { env: process.env });
+    const child = spawn(process.execPath, name === "fit" || name === "steps" ? [join(HERE, name + ".mjs")] : [fileURLToPath(import.meta.url), name], { env: process.env });
     let out = "";
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { out += d; });
