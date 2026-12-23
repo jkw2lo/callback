@@ -73,7 +73,7 @@ window.Demo = (function () {
         { el: "#search", title: "Search everything",
           text: "Company, role, notes and the saved job description, which you keep after the posting comes down." },
         { el: "#menuBtn", title: "The Chrome extension",
-          text: "It reads postings, scores them and fills in applications. Download it from this menu." },
+          text: "It reads postings, scores them, fills in applications and puts each one here once you've sent it. Download it from this menu." },
         { title: "Over to you", text: "It all works. Open Willow & Stone to see its notes, or move a card along. Start fresh is at the bottom left." }
       ]
     });

@@ -1214,6 +1214,8 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
     check("...knowing its link was in the form", job.linkCopiedAt > 0 && !job.linkUnused, job);
     await b.panel.waitForFunction(() => /Moved Hooli/.test((document.getElementById("savedNote") || {}).textContent || ""));
     check("the side panel says so too", true);
+    await b.panel.waitForSelector("#onBoardCard");
+    check("...and stops saying nothing was submitted", !(await b.panel.locator("#fillView").textContent()).includes("Nothing has been submitted"));
     await b.form.locator("#callback-note button", { hasText: "Undo" }).click();
     await noteOn(b.form, "back under Saved");
     eq("Undo puts it back where it was", (await rows())[0].stage, "saved");

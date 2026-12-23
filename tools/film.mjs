@@ -26,6 +26,7 @@ const page = (title, body) => "<!doctype html><html lang='en'><head><meta charse
 const POST = "https://jobs.lever.co/fernhill/ops-1";
 const field = (id, label, type) => `<div><label for="${id}">${label}</label><input id="${id}" name="${id}" type="${type || "text"}"></div>`;
 const yesNo = (id, label) => `<div><label for="${id}">${label}</label><select id="${id}"><option value="">Select...</option><option>Yes</option><option>No</option></select></div>`;
+const SENT = '<script>document.querySelector("form").addEventListener("submit",(e)=>{e.preventDefault();setTimeout(()=>{document.querySelector("main").innerHTML="<h2>Thanks for applying, Maya</h2><p>We read every application, and we will be in touch within two weeks.</p>";scrollTo(0,0);},300);});</scr' + 'ipt>';
 const PAGES = {
   [POST]: page("Fernhill Health - Operations Program Manager",
     '<div class="posting-headline"><h2>Operations Program Manager</h2><div class="posting-categories"><div class="location">Remote (US)</div></div></div><div class="posting-page"><div class="content">' +
@@ -33,10 +34,10 @@ const PAGES = {
     "<h3>What you'll do</h3><ul><li>Lead the rollout of new scheduling software across 40 clinics</li><li>Design and run training for clinic managers and front desk staff</li><li>Lead process improvement with the people who do the work</li><li>Report progress and results to senior leaders</li></ul>" +
     "<h3>What we're looking for</h3><ul><li>5+ years of experience in program or project management</li><li>Experience building reports in Looker</li><li>Experience in budgeting and vendor contracts</li><li>Master's degree in business or a related field</li></ul></div></div>"),
   [POST + "/apply"]: page("Fernhill Health - Operations Program Manager",
-    '<h2>Apply: Operations Program Manager</h2><form onsubmit="return false">' + field("first_name", "First name") + field("last_name", "Last name") + field("email", "Email", "email") + field("phone", "Phone", "tel") +
+    '<h2>Apply: Operations Program Manager</h2><form>' + field("first_name", "First name") + field("last_name", "Last name") + field("email", "Email", "email") + field("phone", "Phone", "tel") +
     field("city", "City") + field("org", "Current company") + field("linkedin", "LinkedIn") + field("salary", "Desired salary") +
     yesNo("auth", "Are you legally authorized to work in the United States?") + yesNo("visa", "Will you need visa sponsorship, now or in the future?") +
-    '<div class="wide"><label for="why">Why do you want to work at Fernhill?</label><textarea id="why"></textarea></div><button class="send wide" type="submit">Submit application</button></form>')
+    '<div class="wide"><label for="why">Why do you want to work at Fernhill?</label><textarea id="why"></textarea></div><button class="send wide" type="submit">Submit application</button></form>' + SENT)
 };
 const PERSON = {
   basics: { firstName: "Maya", lastName: "Okafor", email: "maya@example.com", phone: "(503) 555-0142", city: "Portland", region: "OR", country: "United States", location: "Portland, OR", linkedin: "https://linkedin.com/in/example" },
@@ -110,16 +111,35 @@ try {
   S.fillAt = await spot("#fillAll");
   await panel.locator("#fillAll").click();
   await panel.waitForSelector("#doneReview", { timeout: 20000 });
+  await panel.mouse.move(2, VIEW - 2); // so nothing looks hovered
   await panel.waitForTimeout(400);
   S.filled = await shot(post);
   S.review = await shot(panel);
-  await panel.locator("#saveApplied").scrollIntoViewIfNeeded();
+  // the one question left is yours, and so is Submit; then the job saves itself
+  await post.bringToFront();
+  await post.fill("#why", "I led this same kind of rollout across 26 dental offices, and I'd like to do it for clinics.");
+  await post.evaluate(() => document.activeElement.blur());
+  await panel.locator("#backToReview").click(); // the panel followed you to that question
+  await panel.locator("#rememberNote button", { hasText: "Not now" }).click();
+  await panel.mouse.move(2, VIEW - 2);
+  await panel.locator("#reviewCard").evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await panel.waitForTimeout(700);
   S.review2 = await shot(panel);
-  S.saveAt = await spot("#saveApplied");
-  await panel.locator("#saveApplied").click();
-  await panel.waitForFunction(() => /Saved to your board|Moved/.test((document.getElementById("savedNote") || {}).textContent || ""), null, { timeout: 15000 });
-  await panel.locator("#savedNote").scrollIntoViewIfNeeded();
+  const onPage = async (loc) => { const b = await loc.boundingBox(); return [b.x + b.width / 2, BAR + b.y + b.height / 2]; };
+  const send = post.locator(".send");
+  await send.scrollIntoViewIfNeeded();
+  S.typed = await shot(post);
+  S.sendAt = await onPage(send);
+  await send.click();
+  const openBoard = post.locator("#callback-note button", { hasText: "Open board" });
+  await openBoard.waitFor({ timeout: 20000 });
+  await panel.waitForSelector("#onBoardCard");
+  await panel.evaluate(() => scrollTo(0, 0));
+  S.noted = await shot(post);
+  S.openAt = await onPage(openBoard);
   S.saved = await shot(panel);
+  await post.evaluate(() => { document.getElementById("callback-note").style.display = "none"; });
+  S.thanks = await shot(post);
 
   await board.bringToFront();
   await board.mouse.move(700, 5);
@@ -145,23 +165,23 @@ try {
     const [P, D, F] = document.querySelectorAll(".p:not(.full), .s, .full"), cur = document.getElementById("cur"), cap = document.getElementById("cap");
     const add = (box, src) => { const i = new Image(); i.src = src; box.append(i); return i; };
     // [picture, when it comes in]
-    const layers = [[add(P, S.post), -1], [add(P, S.form), 9.2], [add(P, S.filled), 12.6], [add(D, S.fit), -1], [add(D, S.tall), 3.4], [add(D, S.fill), 9.2], [add(D, S.review), 12.6], [add(D, S.review2), 15.4], [add(D, S.saved), 17.2], [add(F, S.board), 18.8]];
-    const tall = layers[4][0];
-    const caps = [[0.3, 3.8, "Open a posting and see how well it fits"], [4.1, 8.9, "Every line, with the part of your history that shows it"], [9.5, 12.2, "On the application, press Fill the form"], [12.9, 16.2, "It fills what it's sure of and leaves the rest to you"], [16.5, 18.6, "Applied? Save it in one click"], [19.2, 23.2, "It moves to Applied, with the posting kept"]];
-    const path = [[0, [900, 700]], [9.6, [900, 700]], [11.4, S.fillAt], [14.6, S.fillAt], [16.4, S.saveAt], [18.9, S.saveAt], [20.2, S.cardAt], [24, S.cardAt]];
-    window.LENGTH = 23.4;
+    const layers = [[add(P, S.post), -1], [add(P, S.form), 9.2], [add(P, S.filled), 12.6], [add(P, S.typed), 15.2], [add(P, S.thanks), 17.9], [add(P, S.noted), 18.6], [add(D, S.fit), -1], [add(D, S.tall), 3.4], [add(D, S.fill), 9.2], [add(D, S.review), 12.6], [add(D, S.review2), 15.2], [add(D, S.saved), 18.6], [add(F, S.board), 21.9]];
+    const tall = layers[7][0];
+    const caps = [[0.3, 3.8, "Open a posting and see how well it fits"], [4.1, 8.9, "Every line, with the part of your history that shows it"], [9.5, 12.2, "On the application, press Fill the form"], [12.9, 15.0, "It fills what it's sure of"], [15.3, 17.6, "The rest is yours, and so is Submit"], [18.8, 21.6, "Once it's sent, the job saves itself", 410], [22.3, 26.0, "It moves to Applied, with the posting kept"]];
+    const path = [[0, [900, 700]], [9.6, [900, 700]], [11.4, S.fillAt], [14.9, S.fillAt], [16.9, S.sendAt], [19.2, S.sendAt], [21.0, S.openAt], [22.2, S.openAt], [23.4, S.cardAt], [27, S.cardAt]];
+    window.LENGTH = 26.2;
     window.ready = Promise.all([...document.images].map((i) => i.decode()));
     window.draw = (t) => {
       layers.forEach(([el, at]) => { el.style.opacity = clamp((t - at) / 0.3); });
-      F.style.visibility = t < 18.8 ? "hidden" : "";
+      F.style.visibility = t < 21.9 ? "hidden" : "";
       const max = Math.max(0, S.tallHeight - S.view);
       tall.style.top = -Math.min(max, S.linesAt) * ease((t - 3.7) / 1.3) - Math.max(0, Math.min(max - S.linesAt, 420)) * ease((t - 6.3) / 1.4) + "px";
       const k = path.findIndex((p) => p[0] > t), a = path[Math.max(0, k - 1)], b = path[k < 0 ? path.length - 1 : k], e = ease((t - a[0]) / (b[0] - a[0] || 1));
       cur.style.left = a[1][0] + (b[1][0] - a[1][0]) * e + "px"; cur.style.top = a[1][1] + (b[1][1] - a[1][1]) * e + "px";
-      const press = [12.2, 16.9].some((x) => t > x && t < x + 0.25);
+      const press = [12.2, 17.4, 21.4].some((x) => t > x && t < x + 0.25);
       cur.style.transform = press ? "scale(.68)" : ""; cur.style.opacity = t < 9.4 ? 0 : 1;
       const c = caps.find((c) => t >= c[0] && t < c[1]);
-      cap.style.opacity = c ? Math.min(clamp((t - c[0]) / 0.25), clamp((c[1] - t) / 0.25)) : 0; if (c) cap.textContent = c[2];
+      cap.style.opacity = c ? Math.min(clamp((t - c[0]) / 0.25), clamp((c[1] - t) / 0.25)) : 0; if (c) { cap.textContent = c[2]; cap.style.left = c[3] ? c[3] + "px" : "50%"; } // clear of the note in the corner
     };
     return window.ready.then(() => 0);
   }, S);
@@ -170,6 +190,7 @@ try {
   const still = async (t, path) => { await film.evaluate((t) => { draw(t); cap.style.opacity = 0; cur.style.opacity = 0; }, t); await film.screenshot({ path, type: "jpeg", quality: 84 }); };
   await still(2, join(OUT, "fit.jpg"));
   await still(14.5, join(OUT, "fill.jpg"));
+  await still(20, join(OUT, "sent.jpg"));
 
   const FPS = 25, length = await film.evaluate(() => LENGTH);
   const ff = spawn("ffmpeg", ["-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(FPS), "-c:v", "mjpeg", "-i", "-", "-vf", "scale=1440:-2:flags=lanczos,format=yuv420p", "-c:v", "libx264", "-preset", "slow", "-crf", "24", "-movflags", "+faststart", "-an", join(CLIPS, "clip.mp4")], { stdio: ["pipe", "inherit", "inherit"] });

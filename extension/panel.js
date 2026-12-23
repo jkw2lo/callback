@@ -567,6 +567,7 @@
     var itself = saved.autoTab != null && saved.autoTab === S.tabId;
     if (!itself && (!S.saving || S.saving.status !== "saving")) return;
     S.saving = saved.outcome === "undone" ? null : { status: "saved", saved: saved };
+    if (itself) { S.review = null; S.field = null; S.atEnd = false; } // it's been sent, so there's nothing left to check over
     render();
     if (window.FitPanel) window.FitPanel.render();
   });
@@ -708,7 +709,7 @@
         h("div", { cls: "row" }, fillAllButton(true)),
         h("p", { cls: "muted small or", text: "Or go field by field: click one on the form, or" }),
         h("div", { cls: "row" }, h("button", { cls: "btn", type: "button", id: "startBtn", text: "Start at the first empty field", onclick: start }))));
-    } else if (looksSubmitted() && currentJob() && currentJob().stage !== "saved") {
+    } else if ((looksSubmitted() || (S.saving && S.saving.saved && S.saving.saved.autoTab === S.tabId)) && currentJob() && currentJob().stage !== "saved") {
       view.append(h("div", { cls: "card", id: "onBoardCard" },
         h("h2", { text: "This one's on your board" }),
         h("p", { cls: "muted", text: jobName(currentJob()) + " is saved. Move it along there as you hear back." }),
