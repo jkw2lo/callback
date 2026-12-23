@@ -186,6 +186,28 @@ const RESUME = {
   education: [{ school: "University of Waterloo, Canada", degree: "Bachelor of Computing", start: "Sep 2013", end: "Apr 2018", note: "Computer Science" }]
 };
 
+// As it comes out of a PDF: headings in capitals, bullets that wrap, dates at the end of a line
+const PASTED = `TESTA EXAMPLE
+testa.paste@example.com | (212) 555-0147 | New York, NY | linkedin.com/in/testa
+
+PROFESSIONAL EXPERIENCE
+Program Manager, Globex
+New York, NY | Nov 2024 – Present
+• Rolled out a new reporting tool to 400 people across finance and audit, with training for
+each team
+• Built Tableau dashboards for executives
+Data Analyst
+Initech | Toronto, Canada | 03/2019 - 10/2024
+• Wrote SQL and Python to automate monthly reporting for the finance team
+
+EDUCATION
+University of Waterloo
+Bachelor of Computing, 2018
+
+SKILLS
+SQL, Python, Tableau
+`;
+
 export async function runAutofill({ context, sw, check, eq, section, RESULTS, ROOT }) {
   const extId = new URL(sw.url()).host;
   await context.route("https://jkw2lo.github.io/projects/resume.json", (r) => r.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(RESUME) }));
@@ -271,7 +293,61 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
   const blank = await open("https://job-boards.greenhouse.io/acme/jobs/2");
   check("with nothing saved, it asks for your info first", (await blank.panel.locator("#fillView").textContent()).includes("Add your info first"));
   await blank.panel.screenshot({ path: join(RESULTS, "panel-empty.png") });
-  await blank.panel.locator("#fillView .btn.solid").click();
+  await blank.panel.locator("#startSetup").click();
+  const step = () => blank.panel.getAttribute("#setupCard", "data-step");
+  const next = () => blank.panel.locator("#setupNext").click();
+
+  section("My info: the setup guide");
+  eq("the guide starts with your resume", await step(), "resume");
+  await blank.panel.screenshot({ path: join(RESULTS, "setup-1-resume.png"), fullPage: true });
+  await blank.panel.locator("#readResume").click();
+  check("reading nothing asks for the text", (await blank.panel.locator("#setupStatus").textContent()).includes("Paste your resume"));
+  await blank.panel.locator("#resumeText").fill("hello there");
+  await blank.panel.locator("#readResume").click();
+  check("text that isn't a resume says so, and stays put", (await blank.panel.locator("#setupStatus").textContent()).includes("Couldn't make out") && (await step()) === "resume");
+  await blank.panel.locator("#resumeText").fill(PASTED);
+  await blank.panel.locator("#readResume").click();
+  eq("a pasted resume is read, and moves on", await step(), "about");
+  check("...saying what it found", (await blank.panel.locator("#setupSaid").textContent()).includes("Added 2 jobs, 1 school"), await blank.panel.locator("#setupSaid").textContent());
+  eq("...with your email in place to check", await blank.panel.inputValue('[data-info="basics.email"]'), "testa.paste@example.com");
+  await blank.panel.screenshot({ path: join(RESULTS, "setup-2-about.png"), fullPage: true });
+  await next();
+  eq("then your work history", await step(), "jobs");
+  eq("...the title and company told apart, even on one line", await blank.panel.evaluate(() => Panel.profile().jobs.map((j) => j.title + " @ " + j.company).join("; ")), "Program Manager @ Globex; Data Analyst @ Initech");
+  eq("...with each job from it", await blank.panel.locator('#setupCard [data-entry="job"]').count(), 2);
+  await blank.panel.screenshot({ path: join(RESULTS, "setup-3-jobs.png"), fullPage: true });
+  await blank.panel.locator("#addWork").click();
+  check("adding a job stays in the guide", (await step()) === "jobs" && (await blank.panel.locator('#setupCard [data-entry="job"]').count()) === 3);
+  await blank.panel.reload();
+  await blank.panel.waitForFunction(() => window.Panel && Panel.profile().jobs.length === 3);
+  await blank.panel.locator("#tabInfo").click();
+  await blank.panel.waitForSelector("#setupCard");
+  eq("closing the panel partway keeps your place", await step(), "jobs");
+  await blank.panel.locator('#setupCard [data-entry="job"] .danger').last().click();
+  await next();
+  eq("then skills and education", await step(), "skills");
+  check("...with the skills it found", (await blank.panel.inputValue('[data-info="texts.skills"]')).includes("Tableau"));
+  await next();
+  eq("then the usual questions", await step(), "questions");
+  await blank.panel.locator('[data-answer="workAuth"]').selectOption("yes");
+  await next();
+  eq("then what you're looking for", await step(), "prefs");
+  await next();
+  const last = await blank.panel.locator("#setupCard").textContent();
+  check("it ends on what's ready and what isn't", (await step()) === "done" && last.includes("Almost there") && (await blank.panel.locator("[data-fix]").count()) === 2, last);
+  await blank.panel.screenshot({ path: join(RESULTS, "setup-7-done.png"), fullPage: true });
+  await blank.panel.locator('[data-fix="questions"]').click();
+  eq("...and Add goes to the step", await step(), "questions");
+  await blank.panel.locator("#setupClose").click();
+  await blank.panel.waitForSelector("#setupReopen");
+  check("finishing later shows all of My info, and the way back", (await blank.panel.locator("#setupReopen").textContent()).includes("3 of 5 ready"), await blank.panel.locator("#setupReopen").textContent());
+  await blank.panel.locator("#openSetup").click();
+  eq("...which picks up at the first thing missing", await step(), "questions");
+  await blank.panel.locator("#setupClose").click();
+  await blank.panel.locator("#eraseInfo").click();
+  await blank.panel.waitForFunction(() => Panel.profile().jobs.length === 0);
+
+  section("Autofill: importing");
   await blank.panel.locator("#importResume").click();
   await blank.panel.waitForFunction(() => document.getElementById("infoStatus").textContent.startsWith("Added"));
   eq("importing the resume adds its jobs", await blank.panel.evaluate(() => Panel.profile().jobs.length), 2);
@@ -566,8 +642,10 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
   const board = await context.newPage();
   await board.goto("http://127.0.0.1:8765/callback/");
   await board.waitForFunction(() => window.Store && Store.all);
+  await board.evaluate(() => Store.init()); // a job added before the board has loaded would be lost
   const tagged = await board.evaluate(() => Store.add({ company: "Northwind", title: "Researcher", url: "https://jobs.lever.co/northwind/abc-1", stage: "saved", notes: "Private note", jd: "Long description" }).tag);
-  await sw.evaluate((t) => new Promise((ok) => {
+  await sw.evaluate((t) => new Promise((ok, no) => {
+    setTimeout(() => no(new Error("the board never sent its jobs")), 15000);
     (function poll() { chrome.storage.local.get("boardJobs").then((r) => ((r.boardJobs || []).some((j) => j.tag === t) ? ok() : setTimeout(poll, 50))); })();
   }), tagged);
   const sent = await sw.evaluate(() => chrome.storage.local.get("boardJobs").then((r) => r.boardJobs));
@@ -637,6 +715,7 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
   await sw.evaluate(async () => {
     const { profile } = await chrome.storage.local.get("profile");
     profile.prefs = { payMin: "140000", payMax: "170000", currency: "USD", styles: { remote: true, hybrid: true, onsite: false }, places: "New York" };
+    profile.jobs[0].description = "• Built SQL and Python pipelines behind the company's sales dashboards";
     await chrome.storage.local.set({ profile });
   });
   const claudeCalls = [];
@@ -660,6 +739,10 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
   const gapsText = await post.panel.locator("#gapLines").textContent();
   check("missing experience is listed as a gap", gapsText.includes("Kubernetes") && gapsText.includes("15+ years"), gapsText);
   check("matching experience is listed as a fit", (await post.panel.locator("#fitLines").textContent()).includes("SQL and Python"));
+  check("...quoting the part of your history that shows it", (await post.panel.locator("#fitLines .line-proof").first().textContent()).includes("Built SQL and Python pipelines"));
+  check("the role itself is judged too", (await post.panel.locator("#roleFit").textContent()).includes("The role itself"));
+  check("a job with nothing written about it gets a warning", (await post.panel.locator("#thinHistory").textContent()).includes("One of your jobs says little"));
+  await post.panel.evaluate(() => { document.getElementById("fitLines").open = true; });
   check("benefits and legal text aren't judged", !(await post.panel.locator("#linesCard").textContent()).includes("401k"));
   await post.panel.waitForFunction(() => FitPanel.state.marked > 0);
   const marks = await post.form.evaluate(() => Object.fromEntries(["sql", "k8s", "yrs", "deg", "ben"].map((id) => [id, document.getElementById(id).getAttribute("data-callback-fit")])));

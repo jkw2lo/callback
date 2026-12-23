@@ -183,13 +183,17 @@
   }
 
   // ---------- bringing info in and out ----------
+  async function fetchResume() {
+    var res = await fetch(RESUME_URL, { cache: "no-cache" });
+    if (!res.ok) throw new Error(res.status);
+    var added = Profile.importResume(Panel.profile(), await res.json());
+    Panel.saveProfile();
+    return added;
+  }
   async function importResume() {
     say("Fetching your resume…");
     try {
-      var res = await fetch(RESUME_URL, { cache: "no-cache" });
-      if (!res.ok) throw new Error(res.status);
-      var added = Profile.importResume(Panel.profile(), await res.json());
-      Panel.saveProfile();
+      var added = await fetchResume();
       var b = Panel.profile().basics;
       statusText = "Added " + added.jobs + (added.jobs === 1 ? " job, " : " jobs, ") + added.education + (added.education === 1 ? " school" : " schools") + " and " + added.basics + " details. Nothing you'd already filled in changed." +
         (!b.email || !b.phone ? " Add your email and phone under About you: your resume doesn't list them." : "");
@@ -201,7 +205,7 @@
   }
   function say(text) {
     statusText = text;
-    var el = document.getElementById("infoStatus");
+    var el = document.getElementById("infoStatus") || document.getElementById("setupStatus");
     if (el) el.textContent = text;
   }
   function download(includeSelf) {
@@ -225,7 +229,7 @@
       if (!Profile.isEmpty(Panel.profile()) && !confirm("Replace everything saved here with this file?")) return;
       Panel.replaceProfile(Profile.normalize(data.profile));
       statusText = "Restored from " + file.name + ".";
-      render();
+      if (Setup.active()) { Setup.state.open = true; Setup.restored(file.name); } else render();
     } catch (e) {
       say("That file isn't a Callback info backup.");
     }
@@ -252,6 +256,8 @@
     var p = Panel.profile();
     var keep = view.scrollTop;
     view.textContent = "";
+    if (Setup.active()) { Setup.render(); view.scrollTop = keep; return; }
+    view.append(Setup.card(p));
     view.append(h("div", { cls: "card" },
       h("h2", { text: Profile.isEmpty(p) ? "Start from your resume" : "Bring in your resume" }),
       h("p", { cls: "muted small", text: "Pulls your work history, education and links from your Projects site. It only adds what's missing." }),
@@ -275,5 +281,6 @@
       } }))));
     view.scrollTop = keep;
   }
-  window.Info = { render: render };
+  // The setup guide shows these same fields, a few at a time
+  window.Info = { render: render, fetchResume: fetchResume, basic: basic, bound: bound, choice: choice, parts: { jobs: jobsPart, edu: eduPart, prefs: prefsPart } };
 })();

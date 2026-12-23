@@ -1,7 +1,10 @@
 // End-to-end tests: real Chromium, the real extension, the real page. No network: job sites
 // are served from fixtures at their real addresses, and Firebase is replaced by a stand-in.
 //
-//   node tests/run.mjs
+//   node tests/run.mjs           everything: the parts below, side by side
+//   node tests/run.mjs board     one part: board, forms, site or fit
+//
+// fit is tests/fit.mjs, the matching and resume reading on their own, with no browser.
 //
 // Needs the board served at http://127.0.0.1:8765/callback/ (it starts a server if nothing is
 // there) and Playwright (PLAYWRIGHT=path/to/playwright/index.mjs, or a sibling project's copy).
@@ -9,7 +12,7 @@
 // Chrome won't let a script click its native right-click menu, and activeTab is only granted by
 // a real click. So the menu's click is dispatched to the extension's own handler, and the test
 // copy of the extension has wider host access. Those two things need trying by hand.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -25,6 +28,9 @@ const pw = process.env.PLAYWRIGHT || resolve(ROOT, "../photobook-studio/node_mod
 const { chromium } = await import(pathToFileURL(pw).href);
 
 mkdirSync(RESULTS, { recursive: true });
+const PARTS = ["board", "forms", "site", "fit"];
+const part = process.argv[2] || "";
+if (part && !PARTS.includes(part)) { console.error("No such part: " + part + ". Pick from " + PARTS.join(", ")); process.exit(2); }
 
 // ---------- a tiny test harness ----------
 let passed = 0;
@@ -51,6 +57,30 @@ if (!up) {
     } catch (e) { res.writeHead(404); res.end(); }
   });
   await new Promise((ok) => server.listen(8765, "127.0.0.1", ok));
+}
+
+// With no part named, run them all at once, each in its own browser, sharing the server above
+if (!part || part === "fit") {
+  const runs = await Promise.all((part ? [part] : PARTS).map((name) => new Promise((ok) => {
+    const child = spawn(process.execPath, name === "fit" ? [join(HERE, "fit.mjs")] : [fileURLToPath(import.meta.url), name], { env: process.env });
+    let out = "";
+    child.stdout.on("data", (d) => { out += d; });
+    child.stderr.on("data", (d) => { out += d; });
+    // A part that hangs fails, with what it had done so far, instead of holding up the rest
+    const limit = setTimeout(() => { out += "\nSTOPPED: still going after 4 minutes"; child.kill(); }, 240000);
+    child.on("close", (code) => { clearTimeout(limit); ok({ name, code: code === null ? 1 : code, out }); });
+  })));
+  let good = 0, bad = 0;
+  for (const r of runs) {
+    console.log("\n===== " + r.name + " =====" + r.out);
+    const m = /(\d+) passed, (\d+) failed/.exec(r.out);
+    good += m ? +m[1] : 0;
+    bad += m ? +m[2] : 0;
+    if (r.code && !(m && +m[2])) bad++; // it died, or was stopped, before counting
+  }
+  console.log("\nAll parts: " + good + " passed, " + bad + " failed");
+  if (server) server.close();
+  process.exit(bad ? 1 : 0);
 }
 
 // ---------- job postings, at their real addresses ----------
@@ -150,6 +180,7 @@ async function captured(url, extra) {
 }
 
 try {
+  if (part === "board") {
   section("Extension");
   const menuExists = await sw.evaluate(() => new Promise((ok) => chrome.contextMenus.update("add", {}, () => ok(!chrome.runtime.lastError))));
   check("the right-click menu item is registered", menuExists);
@@ -413,6 +444,88 @@ try {
   await shots.close();
   await board.close();
 
+  section("Archiving old applications");
+  const tidy = await context.newPage();
+  await tidy.goto(BOARD);
+  await tidy.waitForSelector(".card");
+  check("no prompt when nothing is old", await tidy.locator("#tidy").isHidden());
+  await tidy.evaluate(() => {
+    const ago = (d) => Date.now() - d * 864e5;
+    const job = (id, company, days, more) => ({ id, tag: id, company, title: "Analyst", stage: "applied", createdAt: ago(days), updatedAt: ago(days), history: [{ stage: "saved", at: ago(days + 5) }, { stage: "applied", at: ago(days) }], ...more });
+    const soon = new Date(Date.now() + 5 * 864e5), day = soon.getFullYear() + "-" + String(soon.getMonth() + 1).padStart(2, "0") + "-" + String(soon.getDate()).padStart(2, "0");
+    Store.merge([job("quieta", "Quiet A", 45), job("quietb", "Quiet B", 31), job("recent", "Recent", 29), job("planned", "Planned", 60, { followUp: day }), job("talking", "Talking", 60, { stage: "interviewing" })]);
+  });
+  const old = await tidy.locator("#tidy").textContent();
+  check("applications over 30 days old get a prompt, but not newer, moving or planned ones", old.includes("applied to 2 jobs"), old);
+  await tidy.screenshot({ path: join(RESULTS, "tidy.png") });
+  await tidy.locator('[data-tidy="all"]').click();
+  const cards = (name) => tidy.locator(".card", { hasText: name }).count();
+  check("Archive all takes them off the board", (await cards("Quiet A")) === 0 && (await cards("Quiet B")) === 0 && (await cards("Recent")) === 1);
+  await tidy.locator('[data-tidy="undo"]').click();
+  check("Undo brings them back", (await cards("Quiet A")) === 1 && (await cards("Quiet B")) === 1);
+  await tidy.locator('[data-tidy="choose"]').click();
+  await tidy.screenshot({ path: join(RESULTS, "tidy-choose.png") });
+  await tidy.locator("#pick-quietb").uncheck();
+  await tidy.locator('[data-archive="picked"]').click();
+  check("choosing archives only the ticked ones", (await cards("Quiet A")) === 0 && (await cards("Quiet B")) === 1);
+  await tidy.locator('[data-tidy="ok"]').click();
+  check("...and doesn't ask again about the one you kept", await tidy.locator("#tidy").isHidden());
+  await tidy.waitForTimeout(150);
+  await tidy.reload();
+  await tidy.waitForSelector(".card");
+  check("it stays archived after a reload, with its stage and history", await tidy.evaluate(() => { const j = Store.get("quieta"); return j.archivedAt > 0 && j.stage === "applied" && j.history.length === 2; }));
+  await tidy.locator("#search").fill("quiet a");
+  check("search still finds it", (await tidy.locator(".card", { hasText: "Quiet A" }).textContent()).includes("Archived"));
+  await tidy.locator("#search").fill("");
+  await tidy.locator("#archiveOpen").click();
+  await tidy.locator('[data-archive="back"][data-id="quieta"]').click();
+  await tidy.locator("#archiveClose").click();
+  check("it can be put back, without being offered again", (await cards("Quiet A")) === 1 && (await tidy.locator("#tidy").isHidden()));
+  await tidy.locator(".card", { hasText: "Quiet A" }).click();
+  await tidy.locator("#jobArchive").click();
+  check("any job can be archived from its form", (await cards("Quiet A")) === 0);
+  await tidy.evaluate(() => Store.update("quieta", { stage: "interviewing" }));
+  check("hearing back brings it onto the board", (await cards("Quiet A")) === 1);
+  await tidy.evaluate(() => { Store.merge([{ ...Store.get("quietb"), keptAt: 0, updatedAt: Date.now() + 1 }]); document.querySelector('[data-tidy="ok"]').click(); });
+  await tidy.locator('[data-tidy="later"]').click();
+  check("Not now puts the prompt away", await tidy.locator("#tidy").isHidden());
+  await tidy.evaluate(() => { localStorage.removeItem("callback.tidySnooze"); ["quieta", "quietb", "recent", "planned", "talking"].forEach((id) => Store.remove(id)); });
+  await tidy.close();
+
+  section("The demo from the portfolio");
+  const guestIn = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), "callback-demo-")), { channel: "chromium", headless: true, viewport: { width: 1360, height: 860 } });
+  await guestIn.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+  const guest = await guestIn.newPage();
+  guest.on("dialog", (d) => d.accept());
+  await guest.goto(BOARD);
+  await guest.waitForSelector(".welcome");
+  check("someone who comes another way isn't asked", !(await guest.locator("demo-welcome").count()));
+  await guest.goto(BOARD + "?from=portfolio");
+  await guest.locator(".opt.demo").click();
+  await guest.locator(".tip").waitFor();
+  eq("See the demo fills the board and starts the walk-through", await guest.evaluate(() => Store.all().length === Demo.sample().length && Store.all().every((j) => Demo.isDemo(j.id))), true);
+  const steps = [];
+  for (let i = 0; i < 7; i++) {
+    await guest.waitForFunction((n) => document.querySelector("demo-welcome-tour").shadowRoot.querySelector(".step").textContent.startsWith(n + " "), i + 1);
+    await guest.waitForTimeout(150);
+    steps.push(!(await guest.locator(".spot.none").count()));
+    await guest.locator(".tip .next").click();
+  }
+  eq("every step but the last lights up something", steps.join(), "true,true,true,true,true,true,false");
+  await guest.evaluate(() => Store.add({ company: "My own" }));
+  await guest.locator("demo-welcome-banner button").click();
+  await guest.waitForFunction(() => Store.all().length === 1);
+  await guest.waitForTimeout(150);
+  await guest.reload();
+  await guest.waitForSelector(".card");
+  eq("Start fresh takes away the sample and nothing else", await guest.evaluate(() => Store.raw().map((j) => j.company).join()), "My own");
+  await guest.goto(BOARD + "?from=portfolio");
+  await guest.waitForSelector(".card");
+  await guest.waitForTimeout(200);
+  check("someone with their own jobs isn't asked", !(await guest.locator("demo-welcome").count()));
+  await guestIn.close();
+  check("the board's copy of the welcome matches the Projects site's", (() => { try { return readFileSync(join(ROOT, "../projects/tools/demo-welcome.js"), "utf8") === readFileSync(join(ROOT, "js/demo-welcome.js"), "utf8"); } catch (e) { return e.code === "ENOENT"; } })());
+
   section("Updating the extension");
   const connected = await context.newPage();
   await connected.goto(BOARD);
@@ -429,8 +542,10 @@ try {
   await connected.screenshot({ path: join(RESULTS, "menu-connected.png") });
   await connected.close();
 
-  await runAutofill({ context, sw, check, eq, section, RESULTS, ROOT });
+  }
+  if (part === "forms") await runAutofill({ context, sw, check, eq, section, RESULTS, ROOT });
 
+  if (part === "site") {
   section("First visit");
   await context.addCookies([]);
   const clean = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), "callback-empty-")), { channel: "chromium", headless: true, viewport: { width: 1360, height: 860 } });
@@ -552,6 +667,7 @@ try {
   check("signing out returns to the sign-in button", await first.locator('[data-menu="signin"]').isVisible());
   await clean.close();
 
+  }
   check("no script errors on any page", errors.length === 0, errors);
 } catch (e) {
   failures.push("crashed: " + e.message);

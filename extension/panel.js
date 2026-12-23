@@ -624,8 +624,8 @@
     if (Profile.isEmpty(S.profile)) {
       view.append(h("div", { cls: "card" },
         h("h2", { text: "Add your info first" }),
-        h("p", { cls: "muted", text: "Callback suggests answers from what you save here. It stays in this browser." }),
-        h("div", { cls: "row" }, h("button", { cls: "btn solid", type: "button", text: "Add my info", onclick: function () { showView("info"); } }))));
+        h("p", { cls: "muted", text: "Paste your resume and a short guide fills in the rest. It takes a few minutes and stays in this browser." }),
+        h("div", { cls: "row" }, h("button", { cls: "btn solid", type: "button", id: "startSetup", text: "Set up my info", onclick: function () { Setup.open(); } }))));
       return;
     }
     if (S.access === "checking") { view.append(h("p", { cls: "muted", text: "Looking at this page…" })); return; }

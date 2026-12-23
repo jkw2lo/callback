@@ -217,7 +217,8 @@
     var v = VERDICT[l.verdict];
     return h("button", { cls: "line " + v.cls, type: "button", onclick: function () { showLine(l.i); }, title: F.marked ? "Show it on the page" : "" },
       h("span", { cls: "v-icon", "aria-label": v.word, text: v.icon }),
-      h("span", { cls: "line-body" }, h("span", { cls: "line-text", text: l.text.replace(/^[•\-–*\s]+/, "") }), l.note ? h("span", { cls: "line-note", text: l.note }) : null));
+      h("span", { cls: "line-body" }, h("span", { cls: "line-text", text: l.text.replace(/^[•\-–*\s]+/, "") }), l.note ? h("span", { cls: "line-note", text: l.note }) : null,
+        l.evidence ? h("span", { cls: "line-note line-proof" }, "“" + l.evidence.text + "” ", h("span", { cls: "line-from", text: l.evidence.from })) : null));
   }
   function group(title, list, open, id) {
     if (!list.length) return null;
@@ -235,6 +236,13 @@
     var s = say[r.sponsor.state];
     return h("div", { cls: "sponsor " + s[0], id: "sponsorFlag" }, h("span", { cls: "v-icon", "aria-hidden": "true", text: STATE[s[0]] }),
       h("div", {}, h("b", { text: s[1] }), h("div", { cls: "small", text: "\u201c" + r.sponsor.quote + "\u201d" })));
+  }
+  // With no descriptions there's nothing to compare, and everything would look like a gap
+  function thinHistory() {
+    var bare = Panel.profile().jobs.filter(function (j) { return (j.description || "").trim().length < 40; }).length;
+    if (!bare) return null;
+    return h("div", { cls: "note warn", id: "thinHistory" }, (bare === 1 ? "One of your jobs says" : bare + " of your jobs say") + " little about what you did there, so this score may be too low.",
+      h("div", { cls: "row" }, h("button", { cls: "btn", type: "button", text: "Add what you did", onclick: function () { Setup.open(); } })));
   }
   function report(r) {
     var box = document.createDocumentFragment();
@@ -255,8 +263,10 @@
         h("div", { cls: "tile callback" }, h("div", { cls: "tile-label", text: "Callback chance" }),
           h("div", { cls: "tile-value", id: "callbackChance", text: r.callback ? r.callback.charAt(0).toUpperCase() + r.callback.slice(1) : "–" }))),
       r.fit == null ? null : meter(r.fit, fitCls, "Fit: " + r.fit + " of 100"),
-      h("p", { cls: "small muted rp-note", text: r.summary || r.callbackWhy || (r.source === "claude" ? "" : "From the requirements your saved experience covers. The callback chance is a rough guess from fit and level, not a prediction.") }),
+      h("p", { cls: "small muted rp-note", text: r.summary || r.callbackWhy || (r.source === "claude" ? "" : "How well your saved experience covers what the job asks, with its main skills and title counting most. The callback chance is a rough guess from fit and level, not a prediction.") }),
       r.source === "claude" && r.summary && r.callbackWhy ? h("p", { cls: "small muted rp-note", text: r.callbackWhy }) : null,
+      r.role && r.role.verdict ? h("div", { id: "roleFit" }, verdictLine({ strong: "good", partial: "warn", gap: "bad" }[r.role.verdict], "The role itself: " + r.role.note)) : null,
+      thinHistory(),
       h("div", { cls: "rp-grid" }, payTile(r), levelTile(r), techTile(r), placeTile(r))));
 
     if (F.company) box.append(companyCard());
@@ -271,7 +281,7 @@
       h("div", { cls: "legend" },
         h("span", { cls: "chip good" }, h("span", { cls: "v-icon", text: "✓" }), counts.strong + " fit"),
         h("span", { cls: "chip partial" }, h("span", { cls: "v-icon", text: "~" }), counts.partial + " partly"),
-        h("span", { cls: "chip gap" }, h("span", { cls: "v-icon", text: "✕" }), counts.gap + " gaps")),
+        h("span", { cls: "chip gap" }, h("span", { cls: "v-icon", text: "✕" }), counts.gap + (counts.gap === 1 ? " gap" : " gaps"))),
       h("label", { cls: "check small" }, toggle, h("span", { text: F.highlights ? (F.marked ? "Marked " + F.marked + " lines on the page" : "Marking lines on the page…") : "Mark lines on the page" })),
       group("Gaps", gaps, true, "gapLines"), group("Partly there", partly, true, "partialLines"), group("Fits", fits, false, "fitLines"),
       !gaps.length && !partly.length && !fits.length ? h("p", { cls: "none", text: "No requirement lines found. Highlight the description on the page and press Refresh." }) : null));
@@ -319,8 +329,8 @@
     if (F.error) card.append(h("div", { cls: "note warn", role: "status", text: F.error }));
     if (!F.settings.claudeKey) {
       card.append(h("h2", { text: "A closer read" }),
-        h("p", { cls: "small muted", text: "The built-in estimate matches words. Claude reads each line for meaning, so related experience counts. It needs your own Claude API key." }),
-        h("div", { cls: "row" }, h("button", { cls: "btn", type: "button", id: "addKey", text: "Add a key in My info", onclick: function () { Panel.showView("info"); var d = document.querySelector('details[data-part="claude"]'); if (d) { d.open = true; d.scrollIntoView(); } } })));
+        h("p", { cls: "small muted", text: "The built-in estimate matches skills it knows by name. Claude reads each line for meaning and picks up nuance. It needs your own Claude API key." }),
+        h("div", { cls: "row" }, h("button", { cls: "btn", type: "button", id: "addKey", text: "Add a key in My info", onclick: function () { Setup.leave(); Panel.showView("info"); var d = document.querySelector('details[data-part="claude"]'); if (d) { d.open = true; d.scrollIntoView(); } } })));
       return card;
     }
     if (F.claudeBusy) {
@@ -339,8 +349,8 @@
     var p = Panel.profile();
     if (!p.jobs.length) {
       view.append(h("div", { cls: "card" }, h("h2", { text: "Add your work history first" }),
-        h("p", { cls: "muted", text: "Fit compares a posting with your experience. Import your resume or add your jobs in My info." }),
-        h("div", { cls: "row" }, h("button", { cls: "btn solid", type: "button", text: "Go to My info", onclick: function () { Panel.showView("info"); } }))));
+        h("p", { cls: "muted", text: "Fit compares a posting with your experience. Paste your resume in the setup guide and it fills most of this in." }),
+        h("div", { cls: "row" }, h("button", { cls: "btn solid", type: "button", id: "fitSetup", text: "Set up my info", onclick: function () { Setup.open(); } }))));
       return;
     }
     if (F.status === "idle" || F.status === "reading") { view.append(h("p", { cls: "muted", text: "Reading the job description…" })); return; }

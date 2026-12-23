@@ -74,7 +74,7 @@ window.Sync = (function () {
 
   // ---------- jobs ----------
   function push(job) {
-    if (!jobsRef) return;
+    if (!jobsRef || (window.Demo && Demo.isDemo(job.id))) return; // sample jobs stay in this browser
     jobsRef.doc(job.id).set(job).catch(function (e) {
       if (denied(e)) { state.status = "denied"; notify(); }
     });

@@ -106,6 +106,8 @@ window.Store = (function () {
       history: (Array.isArray(raw.history) ? raw.history : []).slice(-50).filter(function (h) {
         return h && STAGE_IDS.indexOf(h.stage) >= 0 && num(h.at);
       }).map(function (h) { return { stage: h.stage, at: h.at }; }),
+      archivedAt: num(raw.archivedAt), // off the board, but searchable and easy to put back
+      keptAt: num(raw.keptAt),         // when you last chose to keep it on the board
       linkCopiedAt: num(raw.linkCopiedAt),
       createdAt: num(raw.createdAt),
       updatedAt: num(raw.updatedAt),
@@ -185,6 +187,8 @@ window.Store = (function () {
       if (!job || job.deleted) return null;
       var changes = Object.keys(patch).some(function (k) { return patch[k] !== job[k]; });
       if (!changes) return job;
+      // A job that moves is live again
+      if (patch.stage && patch.stage !== job.stage && !("archivedAt" in patch)) patch = Object.assign({ archivedAt: 0 }, patch);
       var next = Object.assign({}, job, patch, { id: job.id, tag: job.tag, updatedAt: Date.now() });
       if (patch.stage && patch.stage !== job.stage) next.history = job.history.concat([{ stage: patch.stage, at: next.updatedAt }]);
       return commit(clean(next));
@@ -193,6 +197,14 @@ window.Store = (function () {
       var job = jobs[id];
       if (!job) return;
       commit(clean({ id: job.id, tag: job.tag, createdAt: job.createdAt, updatedAt: Date.now(), deleted: true }));
+    },
+    // Takes the sample jobs away without tombstones, leaving anything you added yourself
+    dropDemo: function () {
+      Object.keys(jobs).filter(function (id) { return Demo.isDemo(id); }).forEach(function (id) {
+        delete jobs[id];
+        if (db) try { db.transaction(OBJECTS, "readwrite").objectStore(OBJECTS).delete(id); } catch (e) {}
+      });
+      changed();
     },
     // From another device or a backup: whichever copy changed last wins. Returns how many changed.
     merge: function (list, opts) {

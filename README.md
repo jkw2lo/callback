@@ -16,6 +16,9 @@ Plain HTML/CSS/JS with no build step, so it deploys straight to GitHub Pages.
 - **A link for each job:** every job gets a portfolio link and a resume link with its own tag.
 - **Who opened it:** each card shows portfolio visits, resume views and downloads for that link.
 - **Duplicates:** the form warns you if you already saved the posting.
+- **Old applications:** once a job has sat in Applied for 30 days, the board offers to archive it. It leaves out jobs
+  with a follow-up still to come or whose link was opened in the last 30 days. Archived jobs keep everything, turn up in
+  search, and can be put back from **Archived** under the board. Keep one and it asks again in 30 days.
 - **Also:** which resume version you sent, follow-up dates, notes, search, and a backup file.
 
 ## Install the extension (desktop Chrome)
@@ -60,8 +63,15 @@ To go field by field instead, click a field on the form, or press **Start at the
   pick a suggestion other than the top one, that comes first next time.
 - **Tracked links:** on a form for a job on your board, portfolio fields offer that job's tracked link first.
 
-Everything you save is under **My info**. **Import my resume** pulls work history, education and links
-from the Projects site's `resume.json`, and only adds what's missing.
+### Getting set up
+
+With nothing saved, the panel opens a **setup guide**: paste your resume's text, then check your contact details, work
+history, skills, the questions every form asks and what you're looking for. It ends on what's ready and what's still
+worth adding. Every step saves as you go and can be skipped, and it keeps your place. Reopen it from the top of **My info**.
+
+The resume is read in your browser and sent nowhere. It's a best guess from headings and dates, so check the result.
+**Import my resume** pulls the same things from the Projects site's `resume.json`. Both only add what's missing.
+Everything you save is under **My info**.
 
 **Your info stays in this browser.** It's in the extension's own storage, never in Firebase or on the board,
 and a page gets a value only when you fill it. Self-identification answers (veteran, disability, gender,
@@ -118,11 +128,21 @@ Claude search the web for headcount, funding, headquarters, an employee review s
 its sources. It sends the company's name and how the posting describes it, and nothing about you. It searches up
 to three times, and results are kept for the 60 most recent companies. The company match doesn't change the fit score.
 
-**Built-in estimate:** free, instant and private. It matches each line against your work history, education,
-skills and summary. Everyday words are ignored, named tools and skills count most, and related wording
-earns partial credit ("policy" against your "governance", "catalogue" against "catalog"), with the note
-saying which of your words it matched. Lines about how you work ("leads with humility") are left
-unjudged. It's still a rough read; Claude's is the one to trust for nuance.
+**Built-in estimate:** free, instant and private. It reads each line for the skills and tools it asks for, knowing
+the different ways each gets written, and looks for them in your work history, education, skills and summary. So
+"organizational change" is answered by a rollout you led, and filler ("hands-on", "alongside") never counts against you.
+
+- **The reason, and the proof:** each line says what matched, what's close ("Tableau is close to Looker") and what's
+  missing, and quotes the part of your history it's going by.
+- **One of several is enough:** "SQL, Python or R" needs one of them.
+- **Main skills count most:** the ones in the title and in many of its lines. The title is judged too, so a job in
+  another field can't score well on generic lines alone.
+- **Years are years of that:** "8+ years in audit" is checked against the jobs that show audit. Just short is a partial fit.
+- **Not judged:** lines about temperament, or good habits you haven't written down.
+
+The skills it knows are listed in `extension/concepts.js`; add to them there. It leans toward office, data, product and
+engineering work, and falls back on a posting's repeated words elsewhere. It's still an estimate; Claude's is the one to
+trust for nuance.
 
 **Claude's reading (optional):** paste your own Claude API key under My info → Claude analysis, then press
 **Analyze with Claude** on a posting. Claude judges each line by meaning and gives its own score, level,
@@ -181,7 +201,9 @@ To send captures to that copy, run this from the extension's service worker cons
 chrome.storage.local.set({ boardUrl: "http://127.0.0.1:8765/callback/" })
 ```
 
-Run the tests with `node tests/run.mjs`. They need Playwright's Chromium, and they drive the real extension.
+Run the tests with `node tests/run.mjs`. They need Playwright's Chromium, and they drive the real extension. The parts run
+side by side; name one to run it alone (`board`, `forms`, `site` or `fit`). `node tests/fit.mjs` covers matching and resume
+reading with no browser, in under a second.
 
 ## Files
 
@@ -191,6 +213,10 @@ css/style.css         the look, light and dark
 js/store.js           jobs in IndexedDB
 js/sync.js            sign-in, job sync and reading visits
 js/app.js             the board, the job form and settings
+js/demo.js            the made-up job hunt visitors from the portfolio can look round
+js/demo-welcome.js    its welcome and walk-through: a copy of the Projects site's, don't edit it here
+overview/             the words and pictures for the portfolio
+tools/film.mjs        remakes those pictures and the portfolio's clip, with the real extension
 extension/            the Chrome extension
   background.js       the right-click menu and toolbar icon; captures a page and opens the board
   extract.js          reads the job details from a page
@@ -199,9 +225,11 @@ extension/            the Chrome extension
   panel.html, .js     the side panel's Fill tab
   info.js             the side panel's My info tab
   match.js            works out what a field is asking and ranks your info for it
+  setup.js            the setup guide in My info
+  concepts.js         the skills and tools Fit knows, how they're written and what's close to what
   fit.js              how a posting fits your experience, built-in or from Claude
   fitpanel.js         the side panel's Fit tab
   jd.js               marks the job description's lines on the page
   profile.js          your saved info, and importing your resume
-tests/                end-to-end tests (autofill.mjs has the forms)
+tests/                end-to-end tests (autofill.mjs has the forms), and fit.mjs for matching
 ```

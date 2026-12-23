@@ -1,0 +1,61 @@
+{
+  "version": 3,
+  "name": "Callback",
+  "tagline": "A job hunt, all in one place",
+  "pitch": "A job board and Chrome extension that show how well a posting fits you, then fill in the application.",
+  "accent": "#1d6a50",
+  "status": "Live",
+  "problem": "Every application asks for the same things, and postings disappear.",
+  "stats": [
+    { "value": "15", "label": "application systems it can fill in" },
+    { "value": "208", "label": "skills and tools it knows by other names" },
+    { "value": "0", "label": "applications sent without you" }
+  ],
+  "features": [
+    {
+      "title": "How well it fits",
+      "text": "Every line of a posting is checked against your own work history.",
+      "details": [
+        "Fit, partly there or gap, marked on the page itself",
+        "Quotes the part of your history that shows it",
+        "Pay, level and location checked against what you want"
+      ],
+      "screen": { "src": "fit.jpg", "alt": "A made-up posting with each line marked green, amber or red, beside a panel scoring it a 71% fit with pay, level and location" }
+    },
+    {
+      "title": "Forms, filled in",
+      "text": "One click fills every field it has a clear answer for, then shows you each one.",
+      "details": [
+        "Lists what's left for you, and why",
+        "Undo any field; it never presses submit",
+        "Learns from the answers you type yourself"
+      ],
+      "screen": { "src": "fill.jpg", "alt": "A made-up application with ten fields filled and outlined, beside a panel listing each answer and the one question left" }
+    },
+    {
+      "title": "One board",
+      "text": "Every job from Saved to Offer, with its description kept.",
+      "details": [
+        "Follow-up dates, notes and the resume you sent",
+        "Offers to archive applications quiet for 30 days"
+      ]
+    },
+    {
+      "title": "Quick to set up",
+      "text": "Paste your resume and it sorts out jobs, schools and skills.",
+      "details": [
+        "A seven-step guide, and every step can be skipped",
+        "Your info stays in the extension, on your computer"
+      ]
+    }
+  ],
+  "screens": [
+    { "src": "desktop.png", "alt": "The Callback board with made-up jobs in five columns: Saved, Applied, Interviewing, Offer and Closed, and an offer to archive two old applications", "caption": "A job hunt six weeks in" }
+  ],
+  "facts": {
+    "worksOn": "Any browser, plus Chrome",
+    "data": "Saved in your browser",
+    "builtWith": "Plain HTML, CSS and JS",
+    "started": "Nov 2026"
+  }
+}

@@ -1,7 +1,7 @@
 /* How well a job description fits your saved experience.
 
-   Built-in: free and instant, done here from word overlap and simple rules. It can't tell
-   that "led AI governance" covers "drove responsible AI policy", so it's a rough read.
+   Built-in: free and instant. Each line is read for the skills it asks for (concepts.js) and
+   compared with the skills your experience shows, quoting the part of it that counts.
    Claude: optional, with your own API key. It reads for meaning, line by line, and its
    verdicts replace the built-in ones. Pay and location always come from the rules here. */
 (function (root) {
@@ -69,47 +69,6 @@
     });
     return found.filter(function (w, i) { return found.indexOf(w) === i; });
   }
-  // Words that name a skill or tool weigh more than ordinary words: known tech terms, and
-  // words written with a capital mid-sentence or in capitals (Rust, Kubernetes, SQL, HubSpot)
-  function weights(text) {
-    var named = {};
-    String(text || "").replace(/^[\s•\-–*]+/, "").split(/(?<=[.:;!?])\s+/).forEach(function (sentence) {
-      sentence.split(/[\s,()/]+/).slice(1).forEach(function (raw) {
-        var w = raw.replace(/[^A-Za-z0-9+#]/g, "");
-        if (/^[A-Z][a-z]+[A-Z]?\w*$|^[A-Z0-9+#]{2,}$/.test(w)) named[stem(w.toLowerCase())] = true;
-      });
-    });
-    return function (k) { return TECH.indexOf(k) >= 0 || named[k] ? 3 : 1; };
-  }
-
-  // Words that mean much the same thing on a resume: a job asking for one is partly met by another.
-  // "+" joins the words of a phrase.
-  var FAMILIES = [
-    ["lead", "lead leader leadership manage manager management managed oversee oversaw head headed direct directed spearhead own owner ownership"],
-    ["strategy", "strategy strategic roadmap roadmaps vision planning plan prioritize prioritization priorities"],
-    ["stakeholders", "executive executives c-suite alignment align influence influencing cross-functional leadership senior+leadership"],
-    ["adoption", "adoption rollout enablement onboarding training change+management upskilling literacy"],
-    ["governance", "governance policy policies compliance regulatory regulation controls responsible ethics ethical safety risk audit"],
-    ["ai", "artificial+intelligence generative+ai large+language+models machine+learning chatgpt copilot gpt claude gemini agents agentic prompt prompting"],
-    ["analytics", "analytics analysis analyze analyzed analytical analyst analysts insight insights reporting reports metrics kpi dashboard dashboards business+intelligence tableau power+bi looker"],
-    ["data", "data dataset datasets database databases warehouse data+warehouse data+pipelines etl sql catalog catalogue metadata lineage"],
-    ["product", "product products product+management feature features requirements discovery user+research mvp"],
-    ["experiment", "experiment experiments experimentation ab+testing hypothesis hypotheses"],
-    ["automation", "automation automate automated workflow workflows process+improvement efficiency operations operational"],
-    ["finance", "finance financial budget budgets forecasting forecast valuation investment investments portfolio"],
-    ["delivery", "program programs project+management delivery execution execute initiative initiatives implementation implement deploy deployment"],
-    ["platform", "platform platforms infrastructure tooling"],
-    ["engineering", "engineering engineers technical developer developers software"],
-    ["communication", "communicate communication communicator present presentation presentations storytelling writing articulate"],
-    ["people", "mentor mentoring mentorship coach coaching hire hiring team+building people+management direct+reports"],
-    ["cloud", "amazon+web+services azure google+cloud cloud"],
-    ["customer", "customer customers client clients partner partners vendor vendors"]
-  ];
-  var FAMILY = Object.create(null);
-  FAMILIES.forEach(function (f) {
-    f[1].split(" ").forEach(function (w) { FAMILY[w.indexOf("+") >= 0 ? w.replace(/\+/g, " ") : stem(w)] = f[0]; });
-  });
-
   // ---------- you ----------
   function monthsBetween(a, b) {
     var x = /^(\d{4})(?:-(\d{2}))?/.exec(a || ""), y = /^(\d{4})(?:-(\d{2}))?/.exec(b || "");
@@ -121,7 +80,10 @@
   function yourYears(p) {
     var said = /(\d+(?:\.\d+)?)/.exec((p.texts && p.texts.yearsExp) || "");
     if (said) return +said[1];
-    var spans = p.jobs.map(function (j) { return [j.start, j.current || !j.end ? today() : j.end]; })
+    return yearsIn(p.jobs);
+  }
+  function yearsIn(jobs) {
+    var spans = jobs.map(function (j) { return [j.start, j.current || !j.end ? today() : j.end]; })
       .filter(function (s) { return /^\d{4}/.test(s[0] || ""); }).sort(function (a, b) { return a[0] < b[0] ? -1 : 1; });
     var months = 0, endAt = "";
     spans.forEach(function (s) {
@@ -131,31 +93,24 @@
     });
     return Math.round(months / 12 * 10) / 10;
   }
-  function corpusOf(p) {
-    var text = [];
-    p.jobs.forEach(function (j) { text.push(j.title, j.description); });
-    p.education.forEach(function (e) { text.push(e.degree, e.field, e.school); });
-    text.push(p.texts && p.texts.skills, p.texts && p.texts.summary);
-    (p.saved || []).forEach(function (s) { if ((s.a || "").length > 80) text.push(s.a); });
-    // Your words are kept apart from the lists beside them: "list" is a word people use
-    var have = { words: Object.create(null), list: [], families: Object.create(null) };
-    terms(text.filter(Boolean).join("\n")).forEach(function (w) {
-      have.words[w] = true;
-      have.list.push(w);
-      if (FAMILY[w] && !have.families[FAMILY[w]]) have.families[FAMILY[w]] = shown[w] || w;
+  // Your experience in pieces, one per bullet, so a match can point at the one that shows it
+  function experienceOf(p) {
+    var chunks = [];
+    function add(text, from, quote, job) { if (String(text || "").trim()) chunks.push({ text: String(text).trim(), from: from, quote: quote, job: job }); }
+    p.jobs.forEach(function (j) {
+      var from = [j.title, j.company].filter(Boolean).join(", ");
+      add(j.title, from, false, j);
+      String(j.description || "").split(/\n+|(?<=[a-z)]\.)\s+(?=[A-Z])/).forEach(function (l) { add(l.replace(/^[\s•\-–*]+/, ""), from, true, j); });
     });
-    return have;
-  }
-  // How well your experience covers one term: exactly, through a related word, or not at all
-  function cover(w, have) {
-    if (have.words[w]) return { credit: 1 };
-    if (FAMILY[w] && have.families[FAMILY[w]]) return { credit: 0.5, via: have.families[FAMILY[w]] };
-    // The same word in another form: catalogue and catalog, analytical and analytics
-    if (w.length >= 7) {
-      var close = have.list.filter(function (x) { return x.length >= 7 && x.slice(0, 7) === w.slice(0, 7) && Math.abs(x.length - w.length) <= 3; })[0];
-      if (close) return { credit: 0.5, via: shown[close] || close };
-    }
-    return { credit: 0 };
+    add(p.texts && p.texts.skills, "your skills", false);
+    if (chunks.length && chunks[chunks.length - 1].from === "your skills") chunks[chunks.length - 1].list = true;
+    String((p.texts && p.texts.summary) || "").split(/(?<=[a-z)]\.)\s+(?=[A-Z])/).forEach(function (l) { add(l, "your summary", true); });
+    p.education.forEach(function (e) { add([e.degree, e.field].filter(Boolean).join(", "), e.school || "your education", false); });
+    (p.saved || []).forEach(function (s) { if ((s.a || "").length > 80) add(s.a, "a saved answer", true); });
+    var you = Concepts.profileOf(chunks);
+    you.words = Object.create(null);
+    chunks.forEach(function (c) { terms(c.text).forEach(function (w) { if (!you.words[w]) you.words[w] = c; }); });
+    return you;
   }
   function degreeLevel(s) {
     var t = lower(s);
@@ -178,7 +133,7 @@
   var BOILER = /equal opportunity|regardless of (race|age)|reasonable accommodation|e-?verify|privacy (policy|notice)|background check|at[- ]will|\b(is|are) based in\b|\bthis role is (located|based)|\b(days|times) (a|per) week in (the|our) office|\brelocation\b|^\W*location\s*:|^read (more )?about\b/i;
   // What you'd get, what it pays, and how applying works. A line asking for experience with these still counts.
   var OFFER = /\b401\s?\(?k\)?|\b(medical|health|dental|vision|life|disability|travel) (and \w+ )?(insurance|coverage|benefits)\b|\bmedical, dental\b|\b(paid|flexible|unlimited) (time off|pto|vacation|holidays?|parental)\b|\bunlimited pto\b|\b(parental|maternity|paternity) leave\b|\bstipends?\b|\bemployee assistance\b|\b(workplace pension|retirement plan)\b|\bemployee stock purchase\b|\bequity compensation\b|\b(fertility|wellness) (benefits?|hra|stipend)\b|\b(compensation|salary|pay|base pay) (range|band)s?\b|\bcash compensation\b|\bon[- ]target earnings\b|\bcompetitive (salary|compensation|pay|benefits)\b|\bfree (lunch|meals|snacks)\b|\bcommuter benefits?\b/i;
-  var PROCESS = /\b(cash|total) compensation\b|\b(compensation|salary|pay|base pay) (range|band)s?\b.*\b(for|is|role)\b|\bon target earnings\b|\bcompensation offered\b|^\W*holding interviews|\bclosed captioning on video|\bcompatible with screen readers\b|\bformat of interviews\b|\bour hiring process\b|\bapplication limits?\b|\bwelcome to apply\b|\bfair chance\b|\b(arrest|criminal) (and|or|record|histor)|\brecruit(ing|ment) (scam|fraud)|\b(being|been|are) referred\b|\bmeets? the minimum requirements\b|\bpreferred qualifications are a bonus\b|\baccommodations? (include|request|during)|\bvisa sponsorship\b|^\W*interview process\b|\breapply\b|\bsubmit up to\b|\b(protected|veteran) (class|status|characteristic)|\bencourage you to apply\b/i;
+  var PROCESS = /\b(cash|total) compensation\b|\b(compensation|salary|pay|base pay) (range|band)s?\b.*\b(for|is|role)\b|\bon target earnings\b|\bcompensation offered\b|^\W*holding interviews|\bclosed captioning on video|\bcompatible with screen readers\b|\bformat of interviews\b|\bour hiring process\b|\bapplication limits?\b|\bwelcome to apply\b|\bfair chance\b|\b(arrest|criminal) (and|or|record|histor)|\brecruit(ing|ment) (scam|fraud)|\b(being|been|are) referred\b|\bmeets? the minimum requirements\b|\bpreferred qualifications are a bonus\b|\baccommodations? (include|request|during)|\bvisa sponsorship\b|^\W*interview process\b|\breapply\b|\bsubmit up to\b|\bearn commissions?\b|\bsales commission\s*:|\b(protected|veteran) (class|status|characteristic)|\bencourage you to apply\b/i;
   var ASKS = /\b(experience (with|in|of|managing|administering|designing|working|building|leading)|years|proficien|knowledge of|benefits programs?|administer\w*|familiar|expertise|background in|you have|you('ve| have)|looking for|seeking)\b/i;
   // "Acme is on a mission...", "At Acme, we...", "We believe...": about them unless it speaks to you or asks for something
   function aboutThem(text, name) {
@@ -211,30 +166,171 @@
   var YEARS = /(\d{1,2})\s*\+?\s*(?:-|–|to)?\s*(?:\d{1,2}\s*)?\+?\s*years?/i;
   var CUES = /\b(experience|proficien|knowledge of|familiar|degree|background in|expertise|track record|fluent|skilled)/i;
 
-  // Known skills first in notes, then the rest as written
-  function say(keys) {
-    var sorted = keys.slice().sort(function (a, b) { return (TECH.indexOf(b) >= 0) - (TECH.indexOf(a) >= 0); });
-    return sorted.map(function (k) { return shown[k] || k; }).join(", ");
-  }
   function readLines(jd, p, posting) {
     var lines = judgeLines(jd, p, posting, false);
     // Nothing to judge: the headings weren't ones we know, so an "About us" may have swallowed the rest.
     // Read again, picking out lines that sound like requirements. Benefits and the like stay skipped.
     return lines.some(function (l) { return WEIGHT[l.kind]; }) ? lines : judgeLines(jd, p, posting, true);
   }
+  var knownStems = null;
+  // Words this job keeps coming back to, or has in its title, that aren't skills we know by name
+  // ("merchants", "genomics"). They're its subject, so they count; a word used once doesn't.
+  function subjectsOf(lines, posting, company) {
+    var count = Object.create(null), title = Object.create(null);
+    // "science" is the "sciences" of "life sciences": compare the way terms() does
+    if (!knownStems) { knownStems = Object.create(null); Object.keys(Concepts.KNOWN).forEach(function (k) { knownStems[k] = knownStems[stem(k)] = true; }); }
+    function unknown(w) { return !company[w] && w.indexOf(" ") < 0 && !/\d/.test(w) && w.length > 3 && !FILLER[w] && !FILLER[shown[w]] && !knownStems[w] && !knownStems[shown[w]]; }
+    terms((posting && posting.title) || "").forEach(function (w) { if (unknown(w)) title[w] = true; });
+    lines.forEach(function (l) { if (WEIGHT[l.kind]) terms(l.text).forEach(function (w) { if (unknown(w)) count[w] = (count[w] || 0) + 1; }); });
+    var out = Object.create(null);
+    Object.keys(count).filter(function (w) { return count[w] >= 4 || (title[w] && count[w] >= 2); })
+      .sort(function (a, b) { return count[b] - count[a]; }).slice(0, 4).forEach(function (w) { out[w] = shown[w] || w; });
+    return out;
+  }
+  // Words that turn up all over postings without being what the job is about
+  var FILLER = words("account accounts engagement engagements capability capabilities motion motions site sites relationship relationships independently directly alongside hands youll youve were weve theyll professional professionals technical technically technology technologies system systems manager management manage managing senior lead leader leaders leadership specialist associate analyst strategist architect director staff principal customers global north south east west americas emea apac amer industry industries segment segments function functions functional audience audiences service services standard standards framework frameworks component components feedback deliverable deliverables expansion optimization optimize optimizing complexity scaling scaled scalable judgment written verbal external culture communities community priority expertise technique techniques methodology methodologies practices platform platforms engineering engineer data tooling digital software model models quality design designing test testing strategic process processes post custom tech layer layers domain domains operator operators metric physical suite product products credible stories story today others hours applied emerging advanced");
+  // Names of things we don't know, written as names: CISSP, 3PAO, NetSuite. Not places, regions or everyday acronyms.
+  var EVERYDAY = words("us usa uk eu nyc sf la emea apac amer latam noram ceo cfo cto cio coo cao chro vp svp evp avp it pm pms pmo sme smes csm csms qa rfp rfps pr faq okr okrs kpi kpis roi ui ux id na am est pst et pt bs ba ms ma mba phd stem fde fdes si sis svp+ vp+ gdp asap hq tv pc pdf aka eod pto loe b2b b2c smb gtm sla slas mbb b4 iv ii iii lob npi nda");
+  function namesIn(text, company) {
+    var out = [];
+    String(text).replace(/^[\s•\-–*]+/, "").split(/[\s,()/;:]+/).forEach(function (raw) {
+      var w = raw.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9+#]+$/g, "").replace(/[’']s$/, "");
+      if (!/^[A-Z0-9]*[A-Z][A-Z0-9]{2,}$|^[A-Z][a-z]+[A-Z]\w*$/.test(w)) return;
+      var k = w.toLowerCase();
+      if (EVERYDAY[k] || company[k] || company[stem(k)] || STOP[k] || GENERIC[k] || COMMON[k] || Concepts.KNOWN[k] || out.indexOf(w) >= 0) return;
+      out.push(w);
+    });
+    var letters = String(text).replace(/[^A-Za-z]/g, "");
+    return letters.replace(/[^A-Z]/g, "").length > letters.length / 2 ? [] : out.slice(0, 4); // a line in capitals names nothing
+  }
+  function lowestDegree(text) {
+    var t = lower(text).replace(/[‘’]/g, "'");
+    if (/\bbachelor|\bundergraduate degree|\bb\.?[sa]\.?\b(?=[ /,]+(degree|in |or |m\.?s))/.test(t)) return 2;
+    if (/\bmaster'?s\b|\bmba\b|\bmaster of\b/.test(t)) return 3;
+    if (/\bph\.?d\b|\bdoctorate\b/.test(t)) return 4;
+    return /\bdegree (in|or|from|required|preferred)\b|\b(college|university|advanced) degree\b/.test(t) ? 2 : 0;
+  }
+  var DEGREES = { 2: "a bachelor's", 3: "a master's", 4: "a doctorate" };
+  function list(names) { return names.filter(function (n, i) { return names.indexOf(n) === i; }).slice(0, 3).join(", "); }
+  function clip(s, n) { return s.length <= n ? s : s.slice(0, n).replace(/\s+\S*$/, "") + "…"; }
+
+  // One line against your experience
+  function judge(text, you, years, level, company, subjects, core) {
+    var out = { verdict: "", note: "" };
+    var parts = Concepts.asks(text).map(function (unit) {
+      var each = unit.ids.map(function (id) { var c = Concepts.cover(id, you); return { id: id, name: Concepts.ALL[id].name, weight: Concepts.ALL[id].weight, credit: c.credit, via: c.via && Concepts.ALL[c.via].name, viaId: c.via, chunk: c.chunk }; })
+        .filter(function (e) { return !company[lower(e.name)]; }) // "Asana" on a job at Asana isn't a tool to know
+        // Between equals, the tool: "BI tools such as Tableau" is best answered by Tableau
+        .sort(function (a, b) { return b.credit - a.credit || !!Concepts.ALL[b.id].tool - !!Concepts.ALL[a.id].tool; });
+      // "a software engineer, product manager or AI founder" isn't answered by having used AI
+      if (each.length > 1) each = each.filter(function (e) { return e.id !== "ai"; });
+      if (!each.length) return { weight: 0 };
+      var isTool = function (e) { return Concepts.ALL[e.id].tool; };
+      // "GRC platforms such as Vanta or Drata": knowing GRC isn't knowing the platforms
+      var part = unit.examples && each.some(isTool) && !isTool(each[0]) ? 0.6 : 1;
+      // Any one of these will do; having more of them helps a little
+      var mean = each.reduce(function (n, e) { return n + e.credit; }, 0) / each.length;
+      return { best: each[0], each: each, weight: Math.max.apply(null, each.map(function (e) { return e.weight * (core[e.id] ? 1.8 : 1); })), credit: part * (each[0].credit * 0.85 + mean * 0.15) };
+    });
+    // How you work ("communicates well") only ever counts for you: not having written it down isn't a gap
+    parts = parts.filter(function (u) { return u.weight > 0 && (u.weight >= 0.5 || u.credit >= 0.5); });
+    function word(name, chunk) { parts.push({ best: { name: name, credit: chunk ? 1 : 0, chunk: chunk }, weight: 1.2, credit: chunk ? 1 : 0 }); }
+    terms(text).forEach(function (w) { if (subjects[w]) word(subjects[w], you.words[w]); });
+    var names = namesIn(text, company);
+    if (names.length) {
+      var had = names.filter(function (n) { return you.words[stem(n.toLowerCase())]; });
+      parts.push({ best: { name: list(had.length ? had : names), credit: had.length ? 1 : 0, chunk: had.length ? you.words[stem(had[0].toLowerCase())] : null }, weight: 1.2, credit: had.length / names.length });
+    }
+
+    var total = parts.reduce(function (n, u) { return n + u.weight; }, 0);
+    var credit = total ? parts.reduce(function (n, u) { return n + u.weight * u.credit; }, 0) / total : null;
+    var hits = parts.filter(function (u) { return u.credit >= 0.35; }).sort(function (a, b) { return b.weight * b.credit - a.weight * a.credit; });
+    var gaps = parts.filter(function (u) { return u.credit < 0.35; }).sort(function (a, b) { return b.weight - a.weight; });
+    // What you have, what you have something close to, and what's missing, each said as what it is
+    var own = hits.filter(function (u) { return u.best.credit >= 0.8 || (!u.best.via && u.best.credit >= 0.5); });
+    var near = hits.filter(function (u) { return own.indexOf(u) < 0; });
+    var said = [];
+    if (own.length) said.push("You have " + list(own.map(function (u) { return u.best.name; })) + ".");
+    near.slice(0, own.length ? 1 : 2).forEach(function (u) { said.push(u.best.via ? "Your experience with " + u.best.via + " is close to " + u.best.name + "." : "You've touched on " + u.best.name + "."); });
+    var lack = list(gaps.map(function (u) { return u.each && u.each.length > 1 ? u.each.slice(0, 3).map(function (e) { return e.name; }).join(" or ") : u.best.name; }));
+
+    var asked = YEARS.exec(text), degree = lowestDegree(text);
+    out.years = asked ? +asked[1] : 0;
+    out.weight = Math.min(1, Math.max(total, asked || degree ? 0.8 : 0));
+    var short = asked ? +asked[1] - years : 0;
+    if (asked && short > Math.max(1, 0.15 * +asked[1])) {
+      out.verdict = "gap"; out.credit = 0;
+      out.note = "Asks for " + asked[1] + "+ years; you have about " + years + ".";
+      return out;
+    }
+    if (degree) {
+      var met = level >= degree;
+      if (!asked && (met || !/\bequivalent\b/i.test(text))) {
+        out.verdict = met ? "strong" : level ? "partial" : "gap";
+        out.credit = met ? 1 : level ? 0.5 : 0;
+        out.note = met ? "Your education covers this." : "Asks for " + DEGREES[degree] + " degree" + (level ? "; yours is " + DEGREES[level] + "." : ".");
+        return out;
+      }
+    }
+    if (credit == null) {
+      if (asked) { out.verdict = short > 0.5 ? "partial" : "strong"; out.credit = short > 0.5 ? 0.6 : 1; out.note = short > 0.5 ? "Asks for " + asked[1] + "+ years; you're close, with about " + years + "." : "You have about " + years + " years."; }
+      return out;
+    }
+    if (credit >= 0.7) { out.verdict = "strong"; out.note = said.join(" "); }
+    else if (credit >= 0.35) { out.verdict = "partial"; out.note = (said.join(" ") || "Only loosely related.") + (lack ? " Missing: " + lack + "." : ""); }
+    else { out.verdict = "gap"; out.note = "Not in your saved experience: " + (lack || list(parts.map(function (u) { return u.best.name; }))) + "."; }
+    out.credit = credit;
+    // Years asked for are years of this, not years of working
+    var shows = asked && yearsOf(parts, you);
+    if (asked && out.verdict !== "gap" && short <= 0.5 && shows != null && shows < +asked[1] * 0.6) {
+      out.verdict = "partial"; out.credit = Math.min(credit, 0.55);
+      out.note = "Asks for " + asked[1] + "+ years of this; your jobs show about " + shows + ". " + out.note;
+    }
+    if (short > 0.5 && out.verdict !== "gap") {
+      out.verdict = "partial"; out.credit = Math.min(credit, 0.7);
+      out.note = "Asks for " + asked[1] + "+ years; you're close, with about " + years + ". " + out.note;
+    }
+    if (out.verdict !== "gap") out.evidence = evidenceFor(hits, you);
+    return out;
+  }
+  // Years in the jobs that show any of these skills. Unknown (null) when one is only on your skills list.
+  function yearsOf(parts, you) {
+    var ids = {}, jobs = [], loose = false;
+    parts.forEach(function (u) { if (u.weight >= 0.6) (u.each || []).forEach(function (e) { if (e.credit >= 0.5) { ids[e.id] = true; if (e.chunk && e.chunk.job && jobs.indexOf(e.chunk.job) < 0) jobs.push(e.chunk.job); else if (e.chunk && e.chunk.list) loose = true; } }); });
+    you.chunks.forEach(function (c) { if (c.ids.some(function (id) { return ids[id]; })) { if (c.list) loose = true; else if (c.job && jobs.indexOf(c.job) < 0) jobs.push(c.job); } });
+    return loose || !jobs.length ? null : yearsIn(jobs);
+  }
+  // The one piece of your experience that shows most of what the line asks. Nothing is better than
+  // a quote that misses the point, so it has to show a good part of it.
+  function evidenceFor(hits, you) {
+    var main = hits.filter(function (u) { return u.weight >= 0.5; });
+    var all = main.reduce(function (n, u) { return n + u.weight; }, 0), best = null, most = 0;
+    you.chunks.forEach(function (c) {
+      if (!c.quote) return;
+      var often = 0, shows = main.reduce(function (sum, u) {
+        var ids = (u.each || []).filter(function (e) { return e.credit >= 0.35; }).map(function (e) { return e.viaId || e.id; });
+        var there = ids.filter(function (id) { return c.ids.indexOf(id) >= 0; });
+        there.forEach(function (id) { often += Concepts.times(id, c.text); });
+        return sum + (there.length || (!u.each && u.best.chunk === c) ? u.weight : 0);
+      }, 0);
+      if (shows >= all * 0.4 && shows + often * 0.1 > most) { most = shows + often * 0.1; best = c; }
+    });
+    return best ? { text: clip(best.text, 150), from: best.from } : null;
+  }
   function judgeLines(jd, p, posting, loose) {
+    shown = Object.create(null);
     var company = {};
     terms((posting && posting.company) || "").forEach(function (w) { company[w] = true; });
-    var have = corpusOf(p);
-    var years = yourYears(p);
-    var level = Math.max.apply(null, [0].concat(p.education.map(function (e) { return degreeLevel(e.degree); })));
+    lower((posting && posting.company) || "").split(/\s+/).forEach(function (w) { company[w] = true; });
     var section = "", offers = 0;
-    return splitLines(jd).map(function (text, i) {
-      shown = Object.create(null); // notes quote this line's own words
+    // First what each line is, then how you do against the ones that ask for something
+    var lines = splitLines(jd).map(function (text, i) {
       var head = headingOf(text);
       if (loose && head === "skip" && ABOUT_THEM.test(lower(text))) section = "";
       else if (head) section = head;
       if (head) return { i: i, text: text, kind: "heading", verdict: "", note: "" };
+      // "What we'll offer Our package includes...": a heading run into its paragraph
+      if (/^\W*what we( will|['’]ll)? offer\b/i.test(text)) section = "skip";
       var kind = section === "role" ? (/\byou(r|rself)?\b/i.test(text) ? "resp" : "") : section;
       section = leadIn(text) || section;
       if (BOILER.test(text) || text.length < 20) kind = "skip";
@@ -242,54 +338,24 @@
       // Two benefits in a row is a benefits list, whatever its heading was: skip to the next heading
       if (OFFER.test(text) && !ASKS.test(text)) { kind = "skip"; if (++offers > 1) section = "skip"; }
       else offers = 0;
+      if (/^\W*did you know\b|\bwe believe\b/i.test(text) && !/\byou('ll| will)\b/i.test(text)) kind = "skip";
       // Outside a known section, only short or bulleted lines that ask for something
       if (!kind) kind = (CUES.test(text) || YEARS.test(text)) && (/^[•\-–*]/.test(text) || text.length < 220) ? "req" : "other";
-      var out = { i: i, text: text, kind: kind, verdict: "", note: "" };
-      if (kind === "skip" || kind === "other") return out;
-
-      var found = terms(text).filter(function (w) { return !company[w]; });
-      var weigh = weights(text);
-      var covered = {};
-      found.forEach(function (w) { covered[w] = cover(w, have); });
-      var hit = found.filter(function (w) { return covered[w].credit > 0; });
-      var miss = found.filter(function (w) { return !covered[w].credit; });
-      var total = found.reduce(function (n, w) { return n + weigh(w); }, 0);
-      var ratio = total ? found.reduce(function (n, w) { return n + weigh(w) * covered[w].credit; }, 0) / total : 0;
-      // "governance (you have policy)" when the match is a related word
-      var sayHit = function (list) {
-        return say(list).split(", ").map(function (word, idx) {
-          var k = list.slice().sort(function (a, b) { return (TECH.indexOf(b) >= 0) - (TECH.indexOf(a) >= 0); })[idx];
-          var c = covered[k];
-          return c && c.via && c.via !== word ? word + " (you have " + c.via + ")" : word;
-        }).join(", ");
-      };
-      var asked = YEARS.exec(text);
-      var wantsDegree = /\b(bachelor|master|ph\.?d|degree)\b/i.test(text) ? degreeLevel(text) : 0;
-
-      if (asked && +asked[1] > years + 0.5) {
-        out.verdict = "gap";
-        out.note = "Asks for " + asked[1] + "+ years; you have about " + years + ".";
-        out.years = +asked[1];
-      } else if (wantsDegree && level >= wantsDegree && ratio < 0.6) {
-        out.verdict = "strong";
-        out.note = "Your education covers this.";
-      } else if (!found.length) {
-        out.verdict = asked ? "strong" : "";
-        if (asked) out.note = "You have about " + years + " years.";
-      } else if (ratio >= 0.55) {
-        out.verdict = "strong";
-        out.note = "In your experience: " + sayHit(hit.slice(0, 4)) + ".";
-      } else if (ratio >= 0.25) {
-        out.verdict = "partial";
-        out.note = "You have " + sayHit(hit.slice(0, 3)) + "; not " + say(miss).split(", ").slice(0, 3).join(", ") + ".";
-      } else if (miss.some(function (w) { return weigh(w) > 1; })) {
-        out.verdict = "gap";
-        out.note = "Not in your saved experience: " + say(miss.filter(function (w) { return weigh(w) > 1; }).concat(miss.filter(function (w) { return weigh(w) === 1; })).slice(0, 4)) + ".";
-      }
-      // Otherwise it's about how you work ("lead with humility"): word matching can't judge that
-      if (asked) out.years = out.years || +asked[1];
-      return out;
+      return { i: i, text: text, kind: kind, verdict: "", note: "" };
     });
+    var you = experienceOf(p), years = yourYears(p);
+    var level = Math.max.apply(null, [0].concat(p.education.map(function (e) { return degreeLevel(e.degree); })));
+    var subjects = subjectsOf(lines, posting, company);
+    // What the job is about counts for more: the skills in its title, and those most of its lines ask for
+    var title = (posting && posting.title) || "", core = Object.create(null), often = Object.create(null);
+    var asking = lines.filter(function (l) { return WEIGHT[l.kind]; });
+    Concepts.find(title).forEach(function (id) { core[id] = true; });
+    asking.forEach(function (l) { Concepts.find(l.text).forEach(function (id) { often[id] = (often[id] || 0) + 1; }); });
+    Object.keys(often).forEach(function (id) { if (Concepts.ALL[id].weight >= 0.8 && often[id] >= 4 && often[id] >= asking.length * 0.35) core[id] = true; });
+    lines.forEach(function (l) { if (WEIGHT[l.kind]) Object.assign(l, judge(l.text, you, years, level, company, subjects, core)); });
+    // The title is judged too: every line can suit you on a job that isn't yours
+    lines.role = judge(title, you, years, 0, company, subjects, {});
+    return lines;
   }
 
   // ---------- pay ----------
@@ -365,9 +431,12 @@
     var total = 0, got = 0;
     lines.forEach(function (l) {
       if (!l.verdict || !WEIGHT[l.kind]) return;
-      total += WEIGHT[l.kind];
-      got += WEIGHT[l.kind] * SCORE[l.verdict];
+      var w = WEIGHT[l.kind] * (l.weight || 1);
+      total += w;
+      got += w * (l.credit == null ? SCORE[l.verdict] : l.credit);
     });
+    // The title counts as much as two requirements
+    if (total && lines.role && lines.role.verdict) { total += 2; got += 2 * lines.role.credit; }
     return total ? Math.round(100 * got / total) : null;
   }
   function technicalOf(lines, jd) {
@@ -384,7 +453,7 @@
   function callbackOf(fit, levelGap, placeBad, yearsGap) {
     if (fit == null) return null;
     var s = fit - (levelGap >= 2 ? 20 : levelGap === 1 ? 8 : levelGap <= -1 ? 5 : 0) - (placeBad ? 10 : 0) - (yearsGap ? 10 : 0);
-    return s >= 70 ? "high" : s >= 45 ? "medium" : "low";
+    return s >= 75 ? "high" : s >= 55 ? "medium" : "low";
   }
 
   // posting: { title, company, location, pay, jd, url }
@@ -444,6 +513,7 @@
       source: "built-in",
       posting: { title: posting.title, company: posting.company, location: posting.location, url: posting.url },
       lines: lines,
+      role: lines.role,
       fit: fit,
       years: { asked: asked, yours: years },
       level: { job: jobLevel, you: youLevel, gap: jobLevel - youLevel },
@@ -570,13 +640,14 @@
     var lines = base.lines.map(function (l) {
       var x = byLine[l.i];
       if (l.kind === "heading") return l;
-      return Object.assign({}, l, { verdict: x ? x.verdict : "", note: x ? String(x.note || "").slice(0, 200) : "", kind: x ? (l.kind === "skip" || l.kind === "other" ? "req" : l.kind) : l.kind });
+      return Object.assign({}, l, { verdict: x ? x.verdict : "", note: x ? String(x.note || "").slice(0, 200) : "", evidence: null, kind: x ? (l.kind === "skip" || l.kind === "other" ? "req" : l.kind) : l.kind });
     });
     var level = Math.max(1, Math.min(5, Math.round(Number(r.level) || base.level.job)));
     return Object.assign({}, base, {
       source: "claude",
       model: ai.model, cost: ai.cost,
       lines: lines,
+      role: null,
       fit: Math.max(0, Math.min(100, Math.round(Number(r.fit)))),
       technical: Math.max(0, Math.min(100, Math.round(Number(r.technical)))),
       level: { job: level, you: base.level.you, gap: level - base.level.you },

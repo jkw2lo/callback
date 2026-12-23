@@ -47,7 +47,7 @@
     return line.charAt(0).toUpperCase() + line.slice(1) + ". Last " + when(v.last) + ".";
   }
   function isDue(job) {
-    return !!job.followUp && job.stage !== "closed" && dateFromInput(job.followUp) <= startOfToday();
+    return !!job.followUp && job.stage !== "closed" && !job.archivedAt && dateFromInput(job.followUp) <= startOfToday();
   }
   function matches(job) {
     if (!query) return true;
@@ -69,6 +69,7 @@
     if (job.followUp && job.stage !== "closed") {
       bits += '<span class="follow' + (isDue(job) ? " due" : "") + '">Follow up ' + esc(shortDate(dateFromInput(job.followUp))) + "</span>";
     }
+    if (job.archivedAt) bits += '<span class="signal quiet">Archived ' + esc(when(job.archivedAt)) + "</span>";
     var meta = [job.fit ? job.fit.score + "% fit" : "", job.location, job.pay].filter(Boolean).join(" · ");
     return '<article class="card" role="button" tabindex="0" draggable="true" data-job="' + esc(job.id) + '">' +
       '<div class="card-company">' + esc(job.company || "Company not set") + "</div>" +
@@ -77,7 +78,7 @@
       bits + "</article>";
   }
   function renderSummary(jobs) {
-    var active = jobs.filter(function (j) { return j.stage !== "closed"; });
+    var active = jobs.filter(function (j) { return j.stage !== "closed" && !j.archivedAt; });
     var opened = active.filter(function (j) { var v = Sync.viewsFor(j.tag); return v && (v.pf || v.rv || v.rd); }).length;
     var due = active.filter(isDue).length;
     var parts = [active.length + " active"];
@@ -88,6 +89,7 @@
   function render() {
     var jobs = Store.all();
     renderSummary(jobs);
+    renderTidy(jobs);
     tabs.hidden = !jobs.length;
     if (!jobs.length) {
       tabs.innerHTML = "";
@@ -100,7 +102,7 @@
         "</div></section>";
       return;
     }
-    var shown = jobs.filter(matches);
+    var shown = jobs.filter(function (j) { return query ? matches(j) : !j.archivedAt; }); // a search looks in the archive too
     tabs.innerHTML = Store.STAGES.map(function (s) {
       var n = shown.filter(function (j) { return j.stage === s.id; }).length;
       return '<button class="tab" type="button" data-tab="' + s.id + '" aria-pressed="' + (s.id === activeStage) + '">' + esc(s.label) + " " + n + "</button>";
@@ -112,6 +114,101 @@
         '<div class="cards">' + (list.map(cardHtml).join("") || (query ? "" : '<p class="none">Nothing here yet</p>')) + "</div></section>";
     }).join("");
   }
+  // ---------- clearing out old applications ----------
+  var QUIET_DAYS = 30, DAY = 864e5, SNOOZE = "callback.tidySnooze";
+  var justArchived = null, choosing = false;
+  function plural(n) { return n + (n === 1 ? " job" : " jobs"); }
+  function appliedAt(job) {
+    var moves = job.history.filter(function (h) { return h.stage === "applied"; });
+    return moves.length ? moves[moves.length - 1].at : job.createdAt;
+  }
+  // Applied a month ago and nothing since. Not ones with a follow-up still to come, or whose
+  // link was opened lately: those may be about to move.
+  function quietJobs(jobs) {
+    var cutoff = Date.now() - QUIET_DAYS * DAY;
+    return jobs.filter(function (j) {
+      if (j.stage !== "applied" || j.archivedAt || Math.max(appliedAt(j), j.keptAt) > cutoff) return false;
+      if (j.followUp && dateFromInput(j.followUp) >= startOfToday()) return false;
+      var v = Sync.viewsFor(j.tag);
+      return !(v && v.last > cutoff);
+    }).sort(function (a, b) { return appliedAt(a) - appliedAt(b); });
+  }
+  function snoozed() { try { return Number(localStorage.getItem(SNOOZE)) > Date.now(); } catch (e) { return false; } }
+  function renderTidy(jobs) {
+    var el = $("tidy"), old = quietJobs(jobs), n = old.length, away = jobs.filter(function (j) { return j.archivedAt; }).length;
+    var html = "";
+    if (justArchived) {
+      html = "<span>Archived " + plural(justArchived.length) + '.</span><button class="linkish" type="button" data-tidy="undo">Undo</button><button class="linkish" type="button" data-tidy="ok">OK</button>';
+    } else if (n && !snoozed()) {
+      html = "<span>You applied to " + plural(n) + " over " + QUIET_DAYS + " days ago and " + (n === 1 ? "it hasn't" : "they haven't") + " moved. Archive " + (n === 1 ? "it" : "them") + "?</span>" +
+        '<button class="linkish" type="button" data-tidy="all">Archive' + (n === 1 ? "" : " all " + n) + '</button><button class="linkish" type="button" data-tidy="choose">' + (n === 1 ? "Show me" : "Choose") + '</button><button class="linkish" type="button" data-tidy="later">Not now</button>';
+    }
+    el.hidden = !html;
+    if (el.innerHTML !== html) el.innerHTML = html;
+    $("archiveLine").hidden = !away;
+    $("archiveOpen").textContent = "Archived (" + away + ")";
+  }
+  function archive(ids) {
+    justArchived = ids;
+    ids.forEach(function (id) { Store.update(id, { archivedAt: Date.now() }); });
+    render();
+  }
+  $("tidy").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-tidy]");
+    if (!b) return;
+    var act = b.dataset.tidy;
+    if (act === "all") return archive(quietJobs(Store.all()).map(function (j) { return j.id; }));
+    if (act === "choose") return openArchive(true);
+    if (act === "later") { try { localStorage.setItem(SNOOZE, String(Date.now() + 7 * DAY)); } catch (err) {} }
+    if (act === "undo") {
+      var ids = justArchived;
+      justArchived = null;
+      ids.forEach(function (id) { Store.update(id, { archivedAt: 0 }); });
+    }
+    if (act === "ok") justArchived = null;
+    render();
+  });
+  function archiveRow(job, control) {
+    return '<li class="archive-row">' + control + '<span class="grow"><b>' + esc(job.company || "Company not set") + "</b>" + (job.title ? ", " + esc(job.title) : "") +
+      '<small>Applied ' + esc(when(appliedAt(job))) + "</small></span>";
+  }
+  function renderArchive() {
+    var jobs = Store.all();
+    $("archiveHeading").textContent = choosing ? "Archive old applications" : "Archived jobs";
+    if (choosing) {
+      $("archiveBody").innerHTML = "<p>Archived jobs leave the board but keep everything, and search still finds them. Any you untick stay for another " + QUIET_DAYS + " days.</p>" +
+        '<ul class="archive-list">' + quietJobs(jobs).map(function (j) {
+          return archiveRow(j, '<input type="checkbox" checked id="pick-' + esc(j.id) + '" value="' + esc(j.id) + '">').replace('<span class="grow">', '<label class="grow" for="pick-' + esc(j.id) + '">').replace(/<\/span>$/, "</label>") + "</li>";
+        }).join("") + '</ul><div class="actions"><button class="btn solid" type="button" data-archive="picked">Archive ticked</button></div>';
+      return;
+    }
+    var away = jobs.filter(function (j) { return j.archivedAt; }).sort(function (a, b) { return b.archivedAt - a.archivedAt; });
+    $("archiveBody").innerHTML = away.length ? '<ul class="archive-list">' + away.map(function (j) {
+      return archiveRow(j, "").replace("Applied " + esc(when(appliedAt(j))), "Archived " + esc(when(j.archivedAt))) +
+        '<button class="btn small" type="button" data-archive="open" data-id="' + esc(j.id) + '">Open</button><button class="btn small" type="button" data-archive="back" data-id="' + esc(j.id) + '">Put back</button></li>';
+    }).join("") + "</ul>" : "<p>Nothing archived.</p>";
+  }
+  function openArchive(choose) {
+    choosing = choose;
+    renderArchive();
+    if (!$("archiveDialog").open) $("archiveDialog").showModal();
+  }
+  // Back on the board for good: without keptAt the prompt would offer it again straight away
+  function putBack(id) { return Store.update(id, { archivedAt: 0, keptAt: Date.now() }); }
+  $("archiveOpen").addEventListener("click", function () { openArchive(false); });
+  $("archiveClose").addEventListener("click", function () { $("archiveDialog").close(); });
+  $("archiveBody").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-archive]");
+    if (!b) return;
+    if (b.dataset.archive === "back") { putBack(b.dataset.id); return renderArchive(); }
+    $("archiveDialog").close();
+    if (b.dataset.archive === "open") return openJob(Store.get(b.dataset.id));
+    var boxes = Array.from($("archiveBody").querySelectorAll("input[type=checkbox]"));
+    boxes.filter(function (c) { return !c.checked; }).forEach(function (c) { Store.update(c.value, { keptAt: Date.now() }); });
+    var picked = boxes.filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+    if (picked.length) archive(picked);
+  });
+
   function renderBanner() {
     var el = $("banner"), s = Sync.state;
     var message = !Store.isPersistent() ? "This browser isn't letting Callback save anything, so jobs will be lost when you close the tab. Download a backup from the menu."
@@ -200,7 +297,7 @@
     if (!dup) return;
     var what = [dup.company, dup.title].filter(Boolean).join(", ");
     note.innerHTML = "You already saved this: <b>" + esc(what) + "</b>, in " +
-      esc(Store.STAGES.filter(function (s) { return s.id === dup.stage; })[0].label) + '. <button class="linkish" type="button" data-open-dup="' + esc(dup.id) + '">Open it</button>';
+      esc(Store.STAGES.filter(function (s) { return s.id === dup.stage; })[0].label) + (dup.archivedAt ? " (archived)" : "") + '. <button class="linkish" type="button" data-open-dup="' + esc(dup.id) + '">Open it</button>';
   }
   function refreshVersions() {
     var seen = {};
@@ -245,6 +342,8 @@
     $("jobHeading").textContent = isNew ? "Add job" : current.company || current.title || "Job";
     $("jobClose").hidden = isNew;
     $("jobDelete").hidden = isNew;
+    $("jobArchive").hidden = isNew;
+    $("jobArchive").textContent = current && current.archivedAt ? "Put back on the board" : "Archive";
     $("jobCancel").hidden = !isNew;
     $("jobSave").hidden = !isNew;
     refreshLinkSection();
@@ -346,6 +445,13 @@
     current = null;
     jobDialog.close();
     render();
+  });
+  $("jobArchive").addEventListener("click", function () {
+    if (!current) return;
+    flushSave();
+    var id = current.id;
+    if (current.archivedAt) putBack(id); else archive([id]);
+    closeJob();
   });
   // Escape closes a saved job, and asks before throwing away a new one that hasn't been saved
   jobDialog.addEventListener("cancel", function (e) {
@@ -484,6 +590,7 @@
     var job, outcome;
     if (existing) {
       var patch = {};
+      if (existing.archivedAt) { patch.archivedAt = 0; patch.keptAt = Date.now(); }
       if (existing.stage === "saved") patch.stage = "applied";
       ["company", "title", "location", "pay", "url", "jd"].forEach(function (k) { if (!existing[k] && fields[k]) patch[k] = fields[k]; });
       if (fit && (!existing.fit || fit.source === "claude")) patch.fit = fit;
@@ -549,5 +656,6 @@
     renderBanner();
     sayReady();
     tellExtensionJobs();
+    if (window.Demo) Demo.start(function (stage) { activeStage = stage; render(); });
   });
 })();
