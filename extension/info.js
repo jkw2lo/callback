@@ -142,6 +142,16 @@
         })))));
     return x.el;
   }
+  function saveSettings(patch) {
+    return chrome.storage.local.get("settings").then(function (r) { return chrome.storage.local.set({ settings: Object.assign({}, r.settings, patch) }); });
+  }
+  function boardPart() {
+    var x = part("board", "Your board", "On job sites Callback can see, an application you send goes on your board under Applied once the site confirms it. If it can't tell, it asks. It never sends anything for you.");
+    var on = h("input", { type: "checkbox", "data-setting": "autoSave", onchange: function (e) { saveSettings({ autoSave: e.target.checked }); } });
+    on.checked = Panel.state.autoSave;
+    x.body.append(h("label", { cls: "check" }, on, h("span", { text: "Save my applications by themselves" })));
+    return x.el;
+  }
   function claudePart() {
     var x = part("claude", "Claude analysis", "Optional. With your own Claude API key, the Fit tab can ask Claude for a line-by-line reading. It sends the posting with your work history, education, skills and summary, never your contact details or self-ID answers, and only when you press Analyze. Look up the company sends only the company's name and how the posting describes it. Billing is on your key.");
     chrome.storage.local.get("settings").then(function (r) {
@@ -152,8 +162,7 @@
       Object.keys(Fit.MODELS).forEach(function (id) { model.append(h("option", { value: id, text: Fit.MODELS[id].name + ", about " + Fit.money(Fit.estimate(id)) + " a posting" })); });
       model.value = Fit.MODELS[s.claudeModel] ? s.claudeModel : Fit.DEFAULT_MODEL;
       function store() {
-        var next = { claudeKey: key.value.trim(), claudeModel: model.value };
-        chrome.storage.local.set({ settings: next });
+        saveSettings({ claudeKey: key.value.trim(), claudeModel: model.value });
       }
       key.addEventListener("change", store);
       model.addEventListener("change", store);
@@ -265,7 +274,7 @@
       h("p", { cls: "muted small", text: "Pulls your work history, education and links from your Projects site. It only adds what's missing." }),
       h("div", { cls: "row" }, h("button", { cls: "btn solid", type: "button", id: "importResume", text: "Import my resume", onclick: importResume })),
       h("p", { cls: "status", id: "infoStatus", role: "status", text: statusText })));
-    view.append(aboutPart(p), linksPart(p), jobsPart(p), eduPart(p), questionsPart(p), selfIdPart(p), savedPart(p), prefsPart(p), claudePart());
+    view.append(aboutPart(p), linksPart(p), jobsPart(p), eduPart(p), questionsPart(p), selfIdPart(p), savedPart(p), prefsPart(p), boardPart(), claudePart());
     var sites = await sitesPart();
     if (sites) view.append(sites);
     view.append(h("div", { cls: "card" },

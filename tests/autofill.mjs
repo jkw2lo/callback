@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 // The side panel and the form script, against forms built like the real portals' forms:
 // the markup and the quirks here (labels that aren't linked, dropdowns that only open on key-up,
 // controlled inputs, Yes and No buttons) were all copied from live Greenhouse, Lever and Ashby pages.
@@ -169,6 +170,25 @@ export const FORMS = {
     '<section class="_a1"><div class="_b2"><h2><span>About the job</span></h2><div class="_c3" id="body"><p>Acme builds tools for logistics teams across North America, and this person joins a small group doing it.</p><p>The person</p><ul><li>Experience with SQL and Python for analysis</li><li>Experience with Kubernetes and Terraform</li></ul></div></div></section>' +
     '<section><h2>About the company</h2><p>Truck Transportation</p><p>1,001-5,000 employees</p><p>300 on LinkedIn</p></section></main>' +
     '<script>window.pick=(id,text,ms)=>{history.pushState({},"","/jobs/search/?currentJobId="+id);setTimeout(()=>{document.getElementById("body").innerHTML=text;},ms);};</scr' + 'ipt>'),
+
+  // Sending an application. This one refuses until there's an email, then goes to a thank-you page
+  "https://jobs.lever.co/initrode/r1": page("<title>Initrode - Program Lead</title>",
+    '<div class="posting-headline"><h2>Program Lead</h2></div><div class="posting-page"><div class="content"><p>Initrode keeps small manufacturers running, and this role leads the programs that get new tools onto the floor and into daily use.</p>' +
+    '<h3>Requirements</h3><ul><li>3+ years of experience with SQL and Python for analysis</li><li>Experience with Kubernetes and Terraform</li></ul></div></div><a id="go" href="/initrode/r1/apply">Apply for this job</a>'),
+  "https://jobs.lever.co/initrode/r1/apply": page("<title>Initrode - Program Lead</title>",
+    '<p>Thank you for your application to Initrode! Tell us about yourself. ' + "We read every one of these ourselves and reply within a week or two. ".repeat(4) + '</p>' +
+    '<form><label>Full name<input name="name"></label><label>Email<input name="email"></label><label>Phone<input name="phone"></label><p id="err"></p><button type="submit">Submit application</button></form>' +
+    '<script>document.querySelector("form").addEventListener("submit",(e)=>{e.preventDefault();if(!document.querySelector("[name=email]").value){document.getElementById("err").textContent="Please enter your email";return;}setTimeout(()=>{location.href="/initrode/r1/thanks"},300);});</scr' + 'ipt>'),
+  "https://jobs.lever.co/initrode/r1/thanks": page("<title>Initrode</title>", "<h1>Application submitted!</h1><p>We'll be in touch.</p>"),
+  // The posting and form on one page, swapped for a message when it's sent
+  "https://job-boards.greenhouse.io/hooli/jobs/5": page("<title>Job Application for Analyst at Hooli</title>",
+    '<h1>Analyst</h1><div class="job__description"><p>Hooli is looking for an analyst to join a small group working on reporting for finance and audit teams across the company.</p><h3>Requirements</h3><ul><li>Experience with SQL and Python for analysis</li><li>Experience building Tableau dashboards for executives</li></ul></div>' +
+    '<form><label>First Name<input id="a"></label><label>Email<input id="b"></label><label>Portfolio<input id="c"></label><button type="button" id="s">Submit application</button></form>' +
+    '<script>document.getElementById("s").onclick=()=>setTimeout(()=>{document.body.innerHTML="<h1>Thank you for applying.</h1>"},400);</scr' + 'ipt>'),
+  // One that never says it went through
+  "https://jobs.lever.co/vague/v1/apply": page("<title>Vague - Coordinator</title>",
+    '<form><label>Full name<input id="a"></label><label>Email<input id="b"></label><label>Phone<input id="c"></label><button type="button" id="s">Submit</button></form>' +
+    '<script>document.getElementById("s").onclick=()=>{document.body.innerHTML="<h1>All set</h1>"};</scr' + 'ipt>'),
 
   // A posting embedded from a portal: the form is in a frame
   "https://careers.embedded.example/job": page("<title>Careers</title>", '<h1>Careers</h1><iframe id="f" src="https://job-boards.greenhouse.io/embedded/jobs/1" style="width:100%;height:500px"></iframe>'),
@@ -487,8 +507,11 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
   await lv.panel.locator(".pick-main", { hasText: "They/them" }).click();
   await lv.form.waitForFunction(() => document.querySelector('input[value="They/them"]').checked);
   eq("Lever: pick-many questions stay put for more picks", await label(lv.panel), "Pronouns");
-  await lv.panel.locator("#nextBtn").click();
+  // A pick and Next at the same moment: the pick's late update mustn't bring the old question back
+  await lv.panel.evaluate(() => { [...document.querySelectorAll(".pick-main")].find((b) => b.textContent.includes("She/her")).click(); document.getElementById("nextBtn").click(); });
+  await lv.form.waitForFunction(() => document.querySelector('input[value="She/her"]').checked);
   await onField(lv.panel, "What is your location");
+  await lv.panel.waitForTimeout(400);
   check("Lever: the options in a label's select stay out of it", (await label(lv.panel)) === "What is your location?");
   await lv.panel.locator(".pick-main", { hasText: "United States" }).click();
   await onField(lv.panel, "employed by Northwind");
@@ -974,9 +997,9 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
   await quietBoard.locator("#jobClose").click();
 
   await flow.form.goto("https://jobs.lever.co/northwind/abc-1/thanks");
-  await flow.panel.waitForSelector("#submittedCard");
-  check("the thank-you page offers to save it", (await flow.panel.locator("#submittedCard").textContent()).includes("Sent your application?"));
-  await flow.panel.locator("#saveApplied").click();
+  await flow.panel.waitForSelector("#onBoardCard");
+  check("the thank-you page says it's already on your board", (await flow.panel.locator("#onBoardCard").textContent()).includes("Northwind"));
+  await flow.panel.evaluate(() => { Panel.state.saving = null; Panel.saveApplied(); });
   await flow.panel.waitForFunction(() => /already on your board/.test((document.getElementById("savedNote") || {}).textContent || ""));
   eq("saving twice doesn't add it twice", (await boardJobs()).filter((j) => j.company === "Northwind").length, 1);
   await closeAll(flow);
@@ -993,21 +1016,22 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
   await quietBoard.evaluate(() => Store.all().forEach((j) => { if (j.company === "Northwind" || j.company === "Acme") Store.remove(j.id); }));
   await quietBoard.close();
 
-  section("A link ready before you apply");
-  {
-  const HOME = "https://jkw2lo.github.io/projects/?for=";
-  const linkState = () => sw.evaluate(() => chrome.storage.local.get("links").then((r) => r.links));
-  const setPortfolio = (url) => sw.evaluate(async (u) => {
+  const setBoardPortfolio = (url) => sw.evaluate(async (u) => {
     const { profile } = await chrome.storage.local.get("profile");
     profile.basics.portfolio = u;
     profile.writer = "test";
     await chrome.storage.local.set({ profile });
   }, url);
+
+  section("A link ready before you apply");
+  {
+  const HOME = "https://jkw2lo.github.io/projects/?for=";
+  const linkState = () => sw.evaluate(() => chrome.storage.local.get("links").then((r) => r.links));
   await sw.evaluate(() => chrome.storage.local.set({ boardJobs: [] }));
   const plain = await open("https://job-boards.greenhouse.io/acme/jobs/2");
   check("someone with their own portfolio is never offered it", !(await plain.panel.locator("#myLink").count()) && !(await plain.panel.evaluate(() => Match.items(Panel.profile(), { links: null }).some((i) => /tracked/.test(i.key)))));
   await closeAll(plain);
-  await setPortfolio("https://jkw2lo.github.io/projects/");
+  await setBoardPortfolio("https://jkw2lo.github.io/projects/");
   const ready = (await linkState()).ready;
   check("an unused link is waiting, with nothing saved yet", /^[a-z2-9]{6}$/.test(ready), ready);
   const app1 = await open("https://job-boards.greenhouse.io/acme/jobs/2");
@@ -1122,8 +1146,125 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
   await keys.close();
   await linkBoard.evaluate(() => Store.all().forEach((j) => Store.remove(j.id)));
   await linkBoard.close();
-  await setPortfolio("https://testa.example");
+  await setBoardPortfolio("https://testa.example");
   await sw.evaluate(() => chrome.storage.local.set({ links: { ready: "", used: [] } }));
+  }
+
+  section("Applications that save themselves");
+  {
+    const at = "http://127.0.0.1:8765/callback/";
+    const mine = await context.newPage();
+    await mine.goto(at);
+    await mine.waitForFunction(() => window.Store && Store.isPersistent());
+    const rows = () => mine.evaluate(() => Store.all());
+    const wipe = () => mine.evaluate(() => Store.all().forEach((j) => Store.remove(j.id)));
+    await wipe();
+    const noteOn = (p, words) => p.waitForFunction((w) => { const n = document.getElementById("callback-note"); return n && n.shadowRoot.textContent.includes(w); }, words, { timeout: 15000 });
+    await sw.evaluate(() => chrome.storage.local.remove("postings"));
+
+    // The words sites use, and ones that only sound like it
+    const SAID = new Function("return " + /var SAID = (\/.*\/gim);/.exec(readFileSync(join(ROOT, "extension/submit.js"), "utf8"))[1])();
+    const yes = ["Thank you for applying.", "Thanks for applying to Figma!", "Your application was successfully submitted.", "Your application has been submitted", "Your application was sent to Acme!", "Application submitted", "We have received your application", "Your application has been received", "Thank you for submitting your application", "You have successfully applied for Analyst", "You\u2019ve applied"];
+    const no = ["Your application was not submitted", "Your application could not be submitted", "Please complete your application", "Submit your application by Friday", "We review every application received within a week"];
+    eq("it knows how sites say it went through", yes.filter((t) => !t.match(SAID)).join(), "");
+    eq("...and what isn't that", no.filter((t) => t.match(SAID)).join(), "");
+    const a = await context.newPage();
+    await a.goto("https://jobs.lever.co/initrode/r1");
+    await a.locator("#go").click();
+    await a.waitForURL("**/apply");
+    await a.fill("[name=name]", "Testa"); await a.fill("[name=phone]", "555");
+    await a.locator("button").click();
+    await a.waitForFunction(() => document.getElementById("err").textContent);
+    await a.waitForTimeout(1600);
+    eq("Apply, and a Submit the site refuses, save nothing", (await rows()).length, 0);
+    await a.fill("[name=email]", "testa@example.com");
+    await a.locator("button").click();
+    await a.waitForURL("**/thanks");
+    await noteOn(a, "Saved to your Callback board as Applied");
+    let job = (await rows())[0];
+    check("once the site confirms, it's on the board as Applied, with the panel closed", job && job.stage === "applied" && job.company === "Initrode" && job.title === "Program Lead", job);
+    check("...with the posting's description, not the form's words", job.jd.includes("small manufacturers") && !job.jd.includes("reply within a week"), job.jd.slice(0, 200));
+    check("...its address and how it fit", job.url === "https://jobs.lever.co/initrode/r1" && job.fit && job.fit.score >= 0, job);
+    check("the board stays in the background", await sw.evaluate(async (u) => (await chrome.tabs.query({ url: u + "*" })).length === 1, at) && a.url().endsWith("/thanks"));
+    await a.screenshot({ path: join(RESULTS, "auto-saved.png") });
+    await a.evaluate(() => [...document.getElementById("callback-note").shadowRoot.querySelectorAll("button")].find((b) => b.textContent === "Undo").click());
+    await a.waitForTimeout(300);
+    eq("the page itself can't press Undo", (await rows()).length, 1);
+    await a.locator("#callback-note button", { hasText: "Undo" }).click();
+    await noteOn(a, "Undone");
+    eq("you can, and it's off the board", (await rows()).length, 0);
+    await a.reload();
+    await a.waitForTimeout(1500);
+    eq("reloading the thank-you page doesn't add it again", (await rows()).length, 0);
+    await a.close();
+
+    // Saved earlier, sent from a page that swaps its form for a message
+    await setBoardPortfolio("https://jkw2lo.github.io/projects/");
+    const was = await mine.evaluate(() => Store.add({ company: "Hooli", title: "Analyst", url: "https://job-boards.greenhouse.io/hooli/jobs/5", stage: "saved" }).tag);
+    await sw.evaluate((t) => new Promise((ok) => { (function poll() { chrome.storage.local.get("boardJobs").then((r) => ((r.boardJobs || []).some((j) => j.tag === t) ? ok() : setTimeout(poll, 50))); })(); }), was);
+    const b = await open("https://job-boards.greenhouse.io/hooli/jobs/5");
+    await b.panel.locator("#tabFill").click();
+    await b.panel.locator("#fillAll").click();
+    await b.panel.waitForSelector("#doneReview", { timeout: 20000 });
+    await b.form.bringToFront();
+    await b.form.locator("#s").click();
+    await noteOn(b.form, "Saved to your Callback board as Applied");
+    job = (await rows())[0];
+    check("a job you'd saved moves to Applied", (await rows()).length === 1 && job.tag === was && job.stage === "applied", job);
+    check("...knowing its link was in the form", job.linkCopiedAt > 0 && !job.linkUnused, job);
+    await b.panel.waitForFunction(() => /Moved Hooli/.test((document.getElementById("savedNote") || {}).textContent || ""));
+    check("the side panel says so too", true);
+    await b.form.locator("#callback-note button", { hasText: "Undo" }).click();
+    await noteOn(b.form, "back under Saved");
+    eq("Undo puts it back where it was", (await rows())[0].stage, "saved");
+    await closeAll(b);
+    await setBoardPortfolio("https://testa.example");
+    await wipe();
+
+    const c = await context.newPage();
+    const vague = async () => {
+      await c.goto("https://jobs.lever.co/vague/v1/apply");
+      for (const id of ["a", "b", "c"]) await c.fill("#" + id, "x");
+      await c.locator("#s").click();
+    };
+    await vague();
+    await noteOn(c, "Did your application go through?");
+    eq("when the site doesn't say, it asks before saving", (await rows()).length, 0);
+    await c.screenshot({ path: join(RESULTS, "auto-ask.png") });
+    await c.locator("#callback-note button", { hasText: "Yes" }).click();
+    await noteOn(c, "Saved to your Callback board");
+    eq("...and Yes saves it", (await rows())[0].company, "Vague");
+    await wipe();
+
+    const infoPanel = await open("https://job-boards.greenhouse.io/acme/jobs/2");
+    await infoPanel.panel.locator("#tabInfo").click();
+    await infoPanel.panel.evaluate(() => { document.querySelector('[data-setting="autoSave"]').closest("details").open = true; });
+    await infoPanel.panel.locator('[data-setting="autoSave"]').uncheck();
+    await infoPanel.panel.waitForFunction(() => chrome.storage.local.get("settings").then((r) => r.settings.autoSave === false));
+    await vague();
+    await c.waitForTimeout(7500);
+    check("turned off, it leaves you alone", !(await c.locator("#callback-note").count()) && (await rows()).length === 0);
+    await c.close();
+    await sw.evaluate(() => chrome.storage.local.remove("settings"));
+    await mine.close();
+    const opens = context.waitForEvent("page");
+    await infoPanel.panel.locator("#myBoard").click();
+    const boardTab = await opens;
+    await boardTab.waitForURL(at + "**");
+    check("Open my board is at the top of the panel, on every tab", true);
+    await infoPanel.panel.bringToFront();
+    await infoPanel.panel.locator("#tabFill").click();
+    await infoPanel.panel.locator("#myBoard").click();
+    await infoPanel.panel.waitForTimeout(400);
+    check("...and goes to the board that's already open", await sw.evaluate(async (u) => { const t = await chrome.tabs.query({ url: u + "*" }); return t.length === 1 && t[0].active; }, at));
+    await boardTab.close();
+    await infoPanel.panel.setViewportSize({ width: 320, height: 700 });
+    check("...and fits a narrow panel", await infoPanel.panel.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await infoPanel.panel.setViewportSize({ width: 380, height: 700 });
+    await infoPanel.panel.screenshot({ path: join(RESULTS, "panel-top.png") });
+    await closeAll(infoPanel);
+    const menus = await sw.evaluate(() => new Promise((ok) => chrome.contextMenus.update("board", {}, () => ok(!chrome.runtime.lastError))));
+    check("the toolbar icon's right-click menu has it as well", menus);
   }
 
   section("Autofill: other pages");

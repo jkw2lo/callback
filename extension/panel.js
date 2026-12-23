@@ -17,6 +17,7 @@
     picks: {}, remember: null, note: null, query: "", view: "fill",
     reqId: 0, pending: new Map(), result: null,
     pageTitle: "",
+    autoSave: true, // applications go on the board by themselves: see submit.js
     saving: null, // Save as Applied: { status: "saving" | "saved" | "failed", saved }
     pass: null,   // filling in one go: { done, total, stopped }
     review: null  // what that filled and what it left: { filled: [], left: [] }
@@ -64,9 +65,10 @@
     try {
       await chrome.tabs.sendMessage(tabId, { type: "callback-fill-hello" });
       S.access = "ok";
+      chrome.scripting.executeScript({ target: { tabId: tabId, allFrames: true }, files: ["submit.js"] }).catch(function () {}); // open since before an update
     } catch (e) {
       try {
-        await chrome.scripting.executeScript({ target: { tabId: tabId, allFrames: true }, files: ["fill.js"] });
+        await chrome.scripting.executeScript({ target: { tabId: tabId, allFrames: true }, files: ["fill.js", "submit.js"] });
         S.access = "ok";
       } catch (e2) {
         S.access = "none";
@@ -80,7 +82,7 @@
     var ok = await chrome.permissions.request({ origins: [pattern] }); // has to come first, from your click
     if (!ok) return;
     try {
-      await chrome.scripting.registerContentScripts([{ id: "site-" + origin, matches: [pattern], js: ["fill.js"], allFrames: true, runAt: "document_idle" }]);
+      await chrome.scripting.registerContentScripts([{ id: "site-" + origin, matches: [pattern], js: ["fill.js", "submit.js"], allFrames: true, runAt: "document_idle" }]);
     } catch (e) {} // already registered
     attach(S.tabId);
   }
@@ -374,7 +376,7 @@
     card.append(h("div", { cls: "row" },
       h("button", { cls: "btn solid", type: "button", id: "doneReview", text: "Done reviewing", onclick: finishReview }),
       h("span", { cls: "small muted", text: "Attach your resume and submit it yourself." })),
-      h("div", { cls: "row" }, saveAppliedButton(false), h("span", { cls: "small muted", text: "once you've submitted it" })));
+      h("div", { cls: "row" }, saveAppliedButton(false), h("span", { cls: "small muted", text: S.autoSave ? "only if it doesn't save by itself after you submit" : "once you've submitted it" })));
     return card;
   }
   function fillAllButton(solid) {
@@ -424,7 +426,15 @@
       .sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); }).slice(0, 40);
     var select = h("select", {
       "aria-label": "Which job this application is for",
-      onchange: function (e) { S.chosenJob.set(S.tabId, e.target.value); render(); }
+      onchange: function (e) {
+        S.chosenJob.set(S.tabId, e.target.value);
+        // For background.js, when this application saves itself
+        var tab = S.tabId, mine = { tag: e.target.value, key: Links.keyFor(S.pageUrl) };
+        chrome.storage.session.get("chosenJobs").then(function (r) {
+          chrome.storage.session.set({ chosenJobs: Object.assign({}, r.chosenJobs, { [tab]: mine }) });
+        });
+        render();
+      }
     }, h("option", { value: "", text: job || options.length ? "None of these" : "No jobs on your board yet" }));
     options.forEach(function (j) { select.append(h("option", { value: j.tag, text: jobName(j) })); });
     select.value = job ? job.tag : "";
@@ -480,16 +490,10 @@
     S.tabLinks.delete(S.tabId);
     changeLinks(function (state) { return Links.takeBack(state, sent); });
   }
-  // What to tell the board. "Unused" is only said when it's sure: not when a link went out
-  // lately from some other page, which may well have been this same application.
   function linkForSave() {
-    var key = Links.keyFor(S.pageUrl);
     var none = S.chosenJob.get(S.tabId) === "";
-    var sent = S.links.used.filter(function (u) { return u.key === key && !u.off && !(none && onBoard(u.tag)); })[0];
     // Some thank-you pages have an address of their own
-    if (!sent && looksSubmitted()) sent = S.tabLinks.get(S.tabId);
-    if (sent) return { tag: sent.tag, at: sent.at };
-    return Links.isOn(S.profile) && !Links.usedLately(S.links) ? { tag: "", at: 0, unused: true } : null;
+    return Links.forSave(S.links, S.pageUrl, S.profile, function (tag) { return none && onBoard(tag); }, looksSubmitted() && S.tabLinks.get(S.tabId));
   }
   // The tab has moved on to something else, so its last link isn't about this page
   function forgetTabLink() {
@@ -503,7 +507,7 @@
 
   // ---------- remembering postings, for Save as Applied ----------
   // The description is usually on the posting, not on the form or the thank-you page after it,
-  // so each posting you open is kept for a while (the 30 most recent, in this browser only).
+  // so each posting you open is kept for a while: see saving.js.
   async function readPage(tabId) {
     try {
       var results = await chrome.scripting.executeScript({ target: { tabId: tabId, allFrames: true }, files: ["extract.js"] });
@@ -514,26 +518,10 @@
       return best;
     } catch (e) { return null; }
   }
-  async function keepPosting(posting) {
-    if (!posting || !posting.url || (posting.jd || "").length < 200) return;
-    var key = Match.cleanUrl(posting.url);
-    var all = (await chrome.storage.local.get("postings")).postings || {};
-    all[key] = { url: posting.url, title: posting.title || "", company: posting.company || "", location: posting.location || "", pay: posting.pay || "", jd: String(posting.jd).slice(0, 30000), at: Date.now() };
-    Object.keys(all).sort(function (a, b) { return all[b].at - all[a].at; }).slice(30).forEach(function (k) { delete all[k]; });
-    await chrome.storage.local.set({ postings: all });
-  }
   async function rememberPosting(tabId) {
     var url = S.pageUrl;
     var found = await readPage(tabId);
-    if (found && S.tabId === tabId) keepPosting(Object.assign({}, found, { url: url }));
-  }
-  async function postingFor(url) {
-    var key = Match.cleanUrl(url);
-    var all = (await chrome.storage.local.get("postings")).postings || {};
-    if (all[key]) return all[key];
-    var near = Object.keys(all).filter(function (k) { return key.indexOf(k + "/") === 0 || k.indexOf(key + "/") === 0; })
-      .sort(function (a, b) { return all[b].at - all[a].at; })[0];
-    return near ? all[near] : null;
+    if (found && S.tabId === tabId) Saving.keep(Object.assign({}, found, { url: url }));
   }
   function looksSubmitted() {
     return /\/(confirmation|thanks|thank-you|thankyou|submitted|success)\b/i.test(S.pageUrl) ||
@@ -546,35 +534,10 @@
     S.saving = { status: "saving", started: Date.now() };
     render();
     var here = await readPage(S.tabId);
-    var kept = await postingFor(S.pageUrl);
-    var fresh = here && (here.jd || "").length >= 200 ? here : null;
-    if (fresh) keepPosting(Object.assign({}, fresh, { url: S.pageUrl }));
-    // The posting's own details beat the form's or the thank-you page's
-    var base = kept || fresh || here || {};
-    var posting = {
-      company: base.company || (here && here.company) || "",
-      title: base.title || (here && here.title) || "",
-      location: base.location || (here && here.location) || "",
-      pay: base.pay || (here && here.pay) || "",
-      jd: [kept && kept.jd, fresh && fresh.jd].filter(Boolean).sort(function (a, b) { return b.length - a.length; })[0] || "",
-      url: kept ? kept.url : S.pageUrl.replace(/\/(apply|application|confirmation|thanks|thank-you|submitted|success)\/?(\?.*)?$/i, "")
-    };
-    var fit = null;
-    if (posting.jd.length >= 200 && S.profile.jobs.length) {
-      var report = Fit.analyze(posting, S.profile);
-      var cache = (await chrome.storage.local.get("fitCache")).fitCache || {};
-      var ai = cache[posting.url];
-      if (ai) report = Fit.merge(report, ai.ai);
-      if (report.fit != null) {
-        fit = {
-          score: report.fit, callback: report.callback || "", source: report.source, at: Date.now(),
-          gaps: report.lines.filter(function (l) { return l.verdict === "gap"; }).slice(0, 3).map(function (l) { return l.text.replace(/^[•\-–*\s]+/, "").slice(0, 200); })
-        };
-      }
-    }
     var job = currentJob();
     var started = S.saving.started;
-    chrome.runtime.sendMessage({ type: "save-applied", draft: Object.assign(posting, { fit: fit, tag: job ? job.tag : "", link: linkForSave() }) });
+    var draft = await Saving.draft({ url: S.pageUrl, here: here, profile: S.profile, tag: job ? job.tag : "", link: linkForSave() });
+    chrome.runtime.sendMessage({ type: "save-applied", draft: draft });
     setTimeout(function () {
       if (S.saving && S.saving.status === "saving" && S.saving.started === started) { S.saving = { status: "failed" }; render(); }
     }, 20000);
@@ -591,16 +554,19 @@
       : name + " was already on your board, under " + x.stage + ".";
     return h("div", { cls: "note", id: "savedNote", role: "status" }, h("div", { text: text }),
       h("div", { cls: "row" },
-        h("button", { cls: "btn", type: "button", id: "openBoard", text: "Open board", onclick: function () { chrome.runtime.sendMessage({ type: "show-board" }); } }),
+        h("button", { cls: "btn", type: "button", id: "openBoard", text: "Open board", onclick: openBoard }),
         h("button", { cls: "btn ghost", type: "button", text: "OK", onclick: function () { S.saving = null; render(); } })));
   }
+  function openBoard() { chrome.runtime.sendMessage({ type: "show-board" }); }
   function saveAppliedButton(solid) {
     return h("button", { cls: "btn" + (solid ? " solid" : ""), type: "button", id: "saveApplied", text: "Save as Applied", disabled: !!(S.saving && S.saving.status === "saving"), onclick: saveApplied });
   }
   chrome.storage.onChanged.addListener(function (changes, area) {
     if (area !== "session" || !changes.lastSaved || !changes.lastSaved.newValue) return;
-    if (!S.saving || S.saving.status !== "saving") return;
-    S.saving = { status: "saved", saved: changes.lastSaved.newValue };
+    var saved = changes.lastSaved.newValue;
+    var itself = saved.autoTab != null && saved.autoTab === S.tabId;
+    if (!itself && (!S.saving || S.saving.status !== "saving")) return;
+    S.saving = saved.outcome === "undone" ? null : { status: "saved", saved: saved };
     render();
     if (window.FitPanel) window.FitPanel.render();
   });
@@ -742,6 +708,11 @@
         h("div", { cls: "row" }, fillAllButton(true)),
         h("p", { cls: "muted small or", text: "Or go field by field: click one on the form, or" }),
         h("div", { cls: "row" }, h("button", { cls: "btn", type: "button", id: "startBtn", text: "Start at the first empty field", onclick: start }))));
+    } else if (looksSubmitted() && currentJob() && currentJob().stage !== "saved") {
+      view.append(h("div", { cls: "card", id: "onBoardCard" },
+        h("h2", { text: "This one's on your board" }),
+        h("p", { cls: "muted", text: jobName(currentJob()) + " is saved. Move it along there as you hear back." }),
+        h("div", { cls: "row" }, h("button", { cls: "btn solid", type: "button", text: "Open my board", onclick: openBoard }))));
     } else if (looksSubmitted()) {
       view.append(h("div", { cls: "card", id: "submittedCard" },
         h("h2", { text: "Sent your application?" }),
@@ -794,6 +765,7 @@
   document.getElementById("tabFill").addEventListener("click", function () { showView("fill"); });
   document.getElementById("tabInfo").addEventListener("click", function () { showView("info"); });
   document.getElementById("tabFit").addEventListener("click", function () { showView("fit"); });
+  document.getElementById("myBoard").addEventListener("click", openBoard);
   // Up and down walk the suggestions, as Enter on one fills it
   view.addEventListener("keydown", function (e) {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -807,6 +779,7 @@
 
   chrome.storage.onChanged.addListener(function (changes, area) {
     if (area !== "local") return;
+    if (changes.settings) S.autoSave = (changes.settings.newValue || {}).autoSave !== false;
     if (changes.links) { S.links = Links.clean(changes.links.newValue); renderJob(); }
     if (changes.boardJobs) { S.jobs = changes.boardJobs.newValue || []; render(); }
     // Our own saves come back here too, older than what's being typed by then: only take others'
@@ -844,14 +817,15 @@
     turnOnSite: turnOnSite,
     saveApplied: saveApplied,
     savedNote: savedNote,
-    keepPosting: keepPosting,
+    keepPosting: Saving.keep,
     formFields: function () { var n = 0; S.frames.forEach(function (f) { n += f.total || 0; }); return n; }
   };
 
   (async function () {
-    var got = await Promise.all([Profile.load(), chrome.storage.local.get("boardJobs"), Links.store()]);
+    var got = await Promise.all([Profile.load(), chrome.storage.local.get("boardJobs"), Links.store(), chrome.storage.local.get("settings")]);
     S.profile = got[0];
     S.links = got[2];
+    S.autoSave = (got[3].settings || {}).autoSave !== false;
     S.jobs = got[1].boardJobs || [];
     showView("fill");
     if (pinnedTab != null) return attach(pinnedTab);

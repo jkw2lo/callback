@@ -3,11 +3,14 @@
    never holds an account. It keeps only a short list of your jobs (company, role, link) so the
    side panel can offer the right tracked link.
 
+   When you send an application, submit.js says so, and the job goes to the board once the site
+   confirms it: see "applications that save themselves" below.
+
    The toolbar icon opens the side panel, which fills application forms: see panel.js and fill.js.
 
    activeTab lets it read the tab you just acted on, at the moment you acted. */
 
-importScripts("match.js", "links.js");
+importScripts("profile.js", "concepts.js", "match.js", "links.js", "fit.js", "saving.js");
 
 const LIVE_BOARD = "https://jkw2lo.github.io/callback/";
 
@@ -20,6 +23,7 @@ async function boardUrl() {
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: "add", title: "Add to Callback", contexts: ["page", "selection", "frame"] });
+    chrome.contextMenus.create({ id: "board", title: "Open my board", contexts: ["action", "page"] });
     chrome.contextMenus.create({ id: "fill", title: "Fill this application", contexts: ["page", "frame", "editable"] });
   });
 });
@@ -30,6 +34,12 @@ chrome.runtime.onInstalled.addListener(async () => {
   for (const tab of await chrome.tabs.query({ url: url + "*" })) {
     chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["bridge.js"] }).catch(() => {});
   }
+});
+
+// Sites you turned on before submit.js existed
+chrome.runtime.onInstalled.addListener(async () => {
+  const sites = (await chrome.scripting.getRegisteredContentScripts()).filter((s) => s.id.startsWith("site-") && !s.js.includes("submit.js"));
+  if (sites.length) await chrome.scripting.updateContentScripts(sites.map((s) => ({ id: s.id, js: ["fill.js", "submit.js"] }))).catch(() => {});
 });
 
 async function extract(tabId, frameId) {
@@ -85,6 +95,8 @@ async function saveQuietly(draft) {
     tag: /^[a-z0-9-]{1,16}$/i.test(draft.tag || "") ? draft.tag : "",
     fit: draft.fit && typeof draft.fit === "object" ? draft.fit : null,
     link: draft.link ? { tag: text(draft.link.tag, 16), at: Number(draft.link.at) || 0, unused: draft.link.unused === true } : null,
+    undo: draft.undo ? { tag: text(draft.undo.tag, 16), outcome: text(draft.undo.outcome, 10) } : null,
+    saveId: text(draft.saveId, 40),
     autoSave: true
   };
   await chrome.storage.session.set({ draft: clean });
@@ -119,11 +131,12 @@ async function showBoard(fromTab) {
 function openPanel(tab) {
   if (!tab || !tab.id) return;
   chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
-  chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["fill.js"] }).catch(() => {});
+  chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["fill.js", "submit.js"] }).catch(() => {});
 }
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === "fill") openPanel(tab);
+  else if (info.menuItemId === "board") showBoard(tab || { index: 0 });
   else capture(info, tab);
 });
 chrome.action.onClicked.addListener(openPanel);
@@ -148,6 +161,111 @@ function cleanJobs(list) {
   }).filter(Boolean);
 }
 
+// ---------- applications that save themselves ----------
+// submit.js reports from the page: "sent" when you press Submit, "done" when the site says it went
+// through. What was sent waits here in between, for this browser session only.
+const SENT_FOR = 15 * 60e3;
+const reading = new Map(); // tab -> the page being read, in case "done" comes first
+const sentKey = (tabId) => "sent:" + tabId;
+const fromSession = async (key) => (await chrome.storage.session.get(key))[key];
+
+async function autoSaveOn() {
+  const { settings } = await chrome.storage.local.get("settings");
+  return !(settings && settings.autoSave === false);
+}
+async function readFor(sender) {
+  const top = await extract(sender.tab.id, 0);
+  const frame = sender.frameId ? await extract(sender.tab.id, sender.frameId) : null;
+  return combine(top, frame);
+}
+async function sentFrom(tabId) {
+  const sent = await fromSession(sentKey(tabId));
+  return sent && Date.now() - sent.at < SENT_FOR ? sent : null;
+}
+const applying = {
+  async "apply-started"(message, sender) {
+    const url = sender.tab.url || "";
+    const found = await readFor(sender);
+    if (found) await Saving.keep({ ...found, url });
+    return { ok: true };
+  },
+  async "apply-sent"(message, sender) {
+    const tabId = sender.tab.id, url = sender.tab.url || "";
+    const read = readFor(sender).catch(() => null);
+    reading.set(tabId, read);
+    const sent = { url, at: Date.now(), sure: message.sure === true, frameId: sender.frameId || 0, asked: false, here: null };
+    await chrome.storage.session.set({ [sentKey(tabId)]: sent });
+    const here = await read;
+    const still = await fromSession(sentKey(tabId));
+    if (still && still.at === sent.at) await chrome.storage.session.set({ [sentKey(tabId)]: { ...still, here } });
+    if (reading.get(tabId) === read) reading.delete(tabId);
+    return { ok: true };
+  },
+  async "apply-pending"(message, sender) {
+    const sent = await sentFrom(sender.tab.id);
+    return sent ? { pending: true, sure: sent.sure, asked: sent.asked, mine: sent.frameId === (sender.frameId || 0) } : { pending: false };
+  },
+  async "apply-asked"(message, sender) {
+    const sent = await sentFrom(sender.tab.id);
+    if (!sent || sent.asked) return { ok: false };
+    await chrome.storage.session.set({ [sentKey(sender.tab.id)]: { ...sent, asked: true } });
+    return { ok: true };
+  },
+  async "apply-no"(message, sender) {
+    await chrome.storage.session.remove(sentKey(sender.tab.id));
+    return { ok: true };
+  },
+  async "apply-done"(message, sender) {
+    const tabId = sender.tab.id;
+    const sent = await sentFrom(tabId);
+    if (!sent) return { ok: false };
+    await chrome.storage.session.remove(sentKey(tabId));
+    const here = sent.here || await (reading.get(tabId) || null);
+    const stored = await chrome.storage.local.get(["boardJobs", "links"]);
+    const jobs = stored.boardJobs || [];
+    const profile = await Profile.load();
+    // The job you picked in the side panel, if you did
+    const picked = ((await fromSession("chosenJobs")) || {})[tabId];
+    const none = picked && picked.tag === "" && picked.key === Links.keyFor(sent.url);
+    const job = none ? null : (picked && picked.key === Links.keyFor(sent.url) && jobs.find((j) => j.tag === picked.tag)) || Match.jobForPage(sent.url, jobs);
+    const link = Links.forSave(Links.clean(stored.links), sent.url, profile, (tag) => none && jobs.some((j) => j.tag === tag));
+    const draft = await Saving.draft({ url: sent.url, here, profile, tag: job ? job.tag : "", link });
+    await saveFor(tabId, sender.frameId || 0, draft);
+    return { ok: true };
+  },
+  async "apply-undo"(message, sender) {
+    const key = "saved:" + sender.tab.id;
+    const undo = await fromSession(key);
+    if (!undo) return { ok: false };
+    await chrome.storage.session.remove(key);
+    await saveFor(sender.tab.id, sender.frameId || 0, { undo });
+    return { ok: true };
+  }
+};
+async function saveFor(tabId, frameId, draft) {
+  const saveId = crypto.randomUUID();
+  await chrome.storage.session.set({ autoSaving: { saveId, tabId, frameId } });
+  await saveQuietly({ ...draft, saveId });
+  setTimeout(async () => { // the board never answered
+    const waiting = await fromSession("autoSaving");
+    if (!waiting || waiting.saveId !== saveId) return;
+    await chrome.storage.session.remove("autoSaving");
+    note(tabId, frameId, { type: "callback-saved", outcome: "failed" });
+  }, 20000);
+}
+// The whole page if it can be reached, or else the frame the form was in
+async function note(tabId, frameId, message) {
+  try { await chrome.tabs.sendMessage(tabId, message, { frameId: 0 }); }
+  catch (e) { chrome.tabs.sendMessage(tabId, message, { frameId }).catch(() => {}); }
+}
+chrome.tabs.onRemoved.addListener((tabId) => { chrome.storage.session.remove([sentKey(tabId), "saved:" + tabId]); });
+
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (!message || !Object.hasOwn(applying, message.type) || !sender.tab) return false;
+  autoSaveOn().then((on) => (on ? applying[message.type](message, sender) : { ok: false })).then(reply, () => reply({ ok: false }));
+  return true;
+});
+
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (!message) return false;
   if (message.type === "board-jobs") {
@@ -158,16 +276,24 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   }
   // The board says what it saved, for the side panel
   if (message.type === "board-saved") {
-    boardUrl().then((url) => {
+    boardUrl().then(async (url) => {
       if (!sender.url || !sender.url.startsWith(url) || !message.saved) return;
       const s = message.saved;
       const text = (v, max) => String(v == null ? "" : v).slice(0, max);
-      chrome.storage.session.set({ lastSaved: { outcome: text(s.outcome, 10), company: text(s.company, 120), title: text(s.title, 160), stage: text(s.stage, 20), tag: text(s.tag, 16), at: Date.now() } });
+      const waiting = await fromSession("autoSaving");
+      const auto = waiting && waiting.saveId === s.saveId ? waiting : null;
+      if (auto) {
+        await chrome.storage.session.remove("autoSaving");
+        if (s.outcome === "added" || s.outcome === "moved") await chrome.storage.session.set({ ["saved:" + auto.tabId]: { tag: text(s.tag, 16), outcome: s.outcome } });
+        note(auto.tabId, auto.frameId, { type: "callback-saved", outcome: text(s.outcome, 10), company: text(s.company, 120), title: text(s.title, 160), stage: text(s.stage, 20) });
+      }
+      chrome.storage.session.set({ lastSaved: { autoTab: auto ? auto.tabId : null, outcome: text(s.outcome, 10), company: text(s.company, 120), title: text(s.title, 160), stage: text(s.stage, 20), tag: text(s.tag, 16), at: Date.now() } });
     });
     return false;
   }
   if (message.type === "save-applied" || message.type === "show-board") {
-    if (!sender.url || !sender.url.startsWith(chrome.runtime.getURL(""))) return false;
+    const fromPanel = !!sender.url && sender.url.startsWith(chrome.runtime.getURL(""));
+    if (!fromPanel && message.type !== "show-board") return false; // the note on a page may open the board, and no more
     if (message.type === "save-applied") saveQuietly(message.draft || {}).then(() => reply({ ok: true }), () => reply({ ok: false }));
     else chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => showBoard(tab || { index: 0 })).then(() => reply({ ok: true }), () => reply({ ok: false }));
     return true;

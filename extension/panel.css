@@ -21,6 +21,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 main { padding: 12px; }
 
 .top { position: sticky; top: 0; z-index: 2; padding: 8px 12px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.brand b { font-size: 15px; font-weight: 750; }
+.brand .btn { color: var(--accent); }
 .tabs { display: flex; gap: 4px; }
 .tab { flex: 1; min-height: 34px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-weight: 600; cursor: pointer; }
 .tab[aria-selected="true"] { background: var(--surface-2); color: var(--ink); }

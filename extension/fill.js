@@ -638,7 +638,7 @@
           var next = moveTo(f, 1, true);
           if (next) setCurrent(next, { scroll: true });
           else send({ type: "end" });
-        } else if (result.ok) {
+        } else if (result.ok && current && current.id === f.id) { // unless you've moved on already
           send({ type: "field", field: describe(f), update: true });
         }
       });

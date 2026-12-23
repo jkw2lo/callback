@@ -61,6 +61,7 @@ To go field by field instead, click a field on the form, or press **Start at the
 - **Fields it can't fill:** the value goes on your clipboard, and the panel tells you to paste it.
 - **It learns:** answer something yourself and it offers to save that for similar questions. If you
   pick a suggestion other than the top one, that comes first next time.
+- **Your board:** **Open my board** is at the top of the panel, and in the toolbar icon's right-click menu.
 - **Tracked links:** portfolio fields offer a tracked link first: the job's own if it's on your board, or an unused
   one that's always ready if it isn't. See [Links and visits](#links-and-visits).
 
@@ -80,7 +81,8 @@ race and so on) start blank and are never guessed. Once you've saved one, **Fill
 **Download a copy**, which leaves self-ID answers out unless you ask for them.
 
 **Which sites:** the form script runs on the job portals listed in `manifest.json` (Greenhouse, Lever, Ashby,
-Workday, iCIMS and others) and only talks once the panel is open. On any other site, opening the panel from
+Workday, iCIMS and others) and only talks once the panel is open. `submit.js` runs on the same sites and watches for Apply and
+Submit; what it reads (the posting, not your answers) stays in this browser and goes only to your board. On any other site, opening the panel from
 the icon lets it in for that page, and **Turn on for this site** keeps it on; turn it off under My info.
 It skips passwords, card numbers and social security numbers.
 
@@ -92,7 +94,17 @@ sections and list buttons have only been tested on a copy built to match. The ot
 
 ## Save as Applied
 
-When you've submitted an application, press **Save as Applied** in the side panel. It's on the review list
+**By itself** (`extension/submit.js`). When you submit an application, the job goes on your board under Applied once the
+site confirms it, whether or not the side panel is open. A note in the corner of the page says so, with **Undo** and **Open board**.
+
+- Pressing Submit isn't enough, since a missed field can stop it. It waits for a thank-you page or message. If the form
+  goes away without one it knows, it asks "Did your application go through?"
+- **Apply** buttons that only open a form don't add anything. They remember the posting, so its description comes along later.
+- It works on the job portals in `manifest.json` and on sites you've used **Turn on for this site** with. LinkedIn and
+  Indeed need turning on.
+- To switch it off: My info → Your board.
+
+**By hand:** press **Save as Applied** in the side panel. It's on the review list
 after **Fill the form**, at the end of the form, on the thank-you page after you submit, and on the Fit tab.
 The job goes straight onto your board under Applied, with no review step and without taking you off the page:
 the board opens in a background tab if it isn't open already.

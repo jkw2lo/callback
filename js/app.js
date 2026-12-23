@@ -597,7 +597,7 @@
   }
   function receiveDraft(d) {
     if (!d || typeof d !== "object") return;
-    if (d.autoSave) return saveApplied(d);
+    if (d.autoSave) return d.undo ? undoSave(d) : saveApplied(d);
     var draft = {};
     ["company", "title", "location", "pay", "url", "jd"].forEach(function (k) {
       if (typeof d[k] === "string") draft[k] = d[k];
@@ -639,10 +639,24 @@
       job = Store.add(Object.assign(fields, { stage: "applied", fit: fit, tag: link.tag, linkCopiedAt: link.at, linkUnused: link.unused }));
       outcome = "added";
     }
-    var stage = Store.STAGES.filter(function (s) { return s.id === job.stage; })[0];
+    saySaved(d, outcome, job, job.stage);
+  }
+  function saySaved(d, outcome, job, stageId) {
+    var stage = Store.STAGES.filter(function (s) { return s.id === stageId; })[0];
     window.postMessage({ source: "callback-page", type: "saved", saved: {
-      outcome: outcome, company: job.company, title: job.title, tag: job.tag, stage: stage ? stage.label : job.stage
+      outcome: outcome, company: job.company, title: job.title, tag: job.tag, stage: stage ? stage.label : "",
+      saveId: typeof d.saveId === "string" ? d.saveId : ""
     } }, location.origin);
+  }
+  // "Undo" on the note after an application saved itself: back to how the board was
+  function undoSave(d) {
+    var job = Store.byTag(d.undo.tag);
+    if (!job) return;
+    var untouched = job.stage === "applied"; // moved on since: leave it
+    if (untouched && d.undo.outcome === "added") Store.remove(job.id);
+    else if (untouched && d.undo.outcome === "moved") Store.update(job.id, { stage: "saved" });
+    else return saySaved(d, "already", job, job.stage);
+    saySaved(d, "undone", job, d.undo.outcome === "moved" ? "saved" : "");
   }
   function sayReady() { window.postMessage({ source: "callback-page", type: "ready" }, location.origin); }
   // So the side panel can offer the right tracked link on an application form. Only these

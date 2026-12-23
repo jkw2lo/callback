@@ -64,6 +64,15 @@
     return state.used.some(function (u) { return !u.off && Date.now() - u.at < RECENT; });
   }
 
+  // What to tell the board. "Unused" is only said when it's sure: not when a link went out
+  // lately from some other page, which may well have been this same application.
+  function forSave(state, url, profile, skip, otherwise) {
+    var key = keyFor(url);
+    var sent = state.used.filter(function (u) { return u.key === key && !u.off && !(skip && skip(u.tag)); })[0] || otherwise;
+    if (sent) return { tag: sent.tag, at: sent.at };
+    return isOn(profile) && !usedLately(state) ? { tag: "", at: 0, unused: true } : null;
+  }
+
   // ---------- changes: worked out on what the panel holds, then again on what's stored ----------
   function use(state, u) { // { tag, key, at, how, next }
     var used = state.used.filter(function (x) { return !(x.tag === u.tag && x.key === u.key); });
@@ -88,5 +97,5 @@
     });
   }
 
-  root.Links = { newTag: newTag, clean: clean, keyFor: keyFor, linksFor: linksFor, tagIn: tagIn, isOn: isOn, find: find, usedLately: usedLately, use: use, takeBack: takeBack, store: store };
+  root.Links = { newTag: newTag, clean: clean, keyFor: keyFor, linksFor: linksFor, tagIn: tagIn, isOn: isOn, find: find, forSave: forSave, use: use, takeBack: takeBack, store: store };
 })(typeof window !== "undefined" ? window : globalThis);
