@@ -2,7 +2,7 @@
 // are served from fixtures at their real addresses, and Firebase is replaced by a stand-in.
 //
 //   node tests/run.mjs           everything: the parts below, side by side
-//   node tests/run.mjs board     one part: board, forms, site or fit
+//   node tests/run.mjs board     one part: board, forms, seen, site or fit
 //
 // fit is tests/fit.mjs, the matching and resume reading on their own, with no browser.
 //
@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { FORMS, runAutofill } from "./autofill.mjs";
+import { LISTS, runSeen } from "./seen.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
@@ -28,7 +29,7 @@ const pw = process.env.PLAYWRIGHT || resolve(ROOT, "../photobook-studio/node_mod
 const { chromium } = await import(pathToFileURL(pw).href);
 
 mkdirSync(RESULTS, { recursive: true });
-const PARTS = ["board", "forms", "site", "fit"];
+const PARTS = ["board", "forms", "seen", "site", "fit"];
 const part = process.argv[2] || "";
 if (part && !PARTS.includes(part)) { console.error("No such part: " + part + ". Pick from " + PARTS.join(", ")); process.exit(2); }
 
@@ -145,7 +146,7 @@ const context = await chromium.launchPersistentContext(profile, {
   args: ["--disable-extensions-except=" + extCopy, "--load-extension=" + extCopy]
 });
 await context.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
-for (const [url, body] of Object.entries({ ...FIXTURES, ...FORMS })) {
+for (const [url, body] of Object.entries({ ...FIXTURES, ...FORMS, ...LISTS })) {
   await context.route(url, (r) => r.fulfill({ contentType: "text/html; charset=utf-8", body }));
 }
 const errors = [];
@@ -677,6 +678,7 @@ try {
   await clean.close();
 
   }
+  if (part === "seen") await runSeen({ context, sw, check, eq, section, RESULTS });
   check("no script errors on any page", errors.length === 0, errors);
 } catch (e) {
   failures.push("crashed: " + e.message);

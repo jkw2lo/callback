@@ -42,6 +42,15 @@
       "screen": { "src": "sent.jpg", "alt": "A made-up company's thank-you page after applying, with a note in the corner saying the job was saved to the board as Applied" }
     },
     {
+      "title": "Jobs you've seen",
+      "text": "In a list of openings, the ones you've come across are tagged.",
+      "details": [
+        "Seen, opened, or where it stands on your board",
+        "Works on job portals, and company careers pages if you switch it on"
+      ],
+      "screen": { "src": "seen.jpg", "alt": "A made-up company's list of five openings, tagged Applied, Seen 3×, Opened and Seen in front of the titles, and a new one with no tag" }
+    },
+    {
       "title": "One board",
       "text": "Every job from Saved to Offer, with its description kept.",
       "details": [

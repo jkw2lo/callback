@@ -63,12 +63,13 @@
     S.pageTitle = tab.title || "";
     if (!/^https?:/i.test(S.pageUrl) || /^https:\/\/chromewebstore\.google\.com/.test(S.pageUrl)) { S.access = "blocked"; return render(); }
     try {
-      await chrome.tabs.sendMessage(tabId, { type: "callback-fill-hello" });
+      var hello = await chrome.tabs.sendMessage(tabId, { type: "callback-fill-hello" });
+      if (!hello || !hello.ok) throw new Error("not there"); // only seen.js was listening
       S.access = "ok";
-      chrome.scripting.executeScript({ target: { tabId: tabId, allFrames: true }, files: ["submit.js"] }).catch(function () {}); // open since before an update
+      chrome.scripting.executeScript({ target: { tabId: tabId, allFrames: true }, files: ["submit.js", "jobs.js", "seen.js"] }).catch(function () {}); // open since before an update
     } catch (e) {
       try {
-        await chrome.scripting.executeScript({ target: { tabId: tabId, allFrames: true }, files: ["fill.js", "submit.js"] });
+        await chrome.scripting.executeScript({ target: { tabId: tabId, allFrames: true }, files: ["fill.js", "submit.js", "jobs.js", "seen.js"] });
         S.access = "ok";
       } catch (e2) {
         S.access = "none";
@@ -82,7 +83,7 @@
     var ok = await chrome.permissions.request({ origins: [pattern] }); // has to come first, from your click
     if (!ok) return;
     try {
-      await chrome.scripting.registerContentScripts([{ id: "site-" + origin, matches: [pattern], js: ["fill.js", "submit.js"], allFrames: true, runAt: "document_idle" }]);
+      await chrome.scripting.registerContentScripts([{ id: "site-" + origin, matches: [pattern], js: ["fill.js", "submit.js", "jobs.js", "seen.js"], allFrames: true, runAt: "document_idle" }]);
     } catch (e) {} // already registered
     attach(S.tabId);
   }

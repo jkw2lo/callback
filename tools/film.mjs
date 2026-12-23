@@ -2,6 +2,7 @@
 // form, with a made-up person's info. Writes stills to overview/ and a captioned clip next to them.
 //
 //   node tools/film.mjs [folder for clip.mp4 and clip.jpg]
+//   node tools/film.mjs seen       only the picture of a job list, overview/seen.jpg
 //
 // Chrome can't film its own side panel, so the page and the panel are photographed separately and
 // set side by side, the way they sit in the browser. Needs ffmpeg, and Playwright as the tests do.
@@ -13,7 +14,7 @@ import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const OUT = join(ROOT, "overview"), CLIPS = resolve(process.argv[2] || OUT);
+const OUT = join(ROOT, "overview"), ONLY_SEEN = process.argv[2] === "seen", CLIPS = resolve((!ONLY_SEEN && process.argv[2]) || OUT);
 mkdirSync(OUT, { recursive: true });
 mkdirSync(CLIPS, { recursive: true });
 const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT || resolve(ROOT, "../photobook-studio/node_modules/playwright/index.mjs")).href);
@@ -39,6 +40,16 @@ const PAGES = {
     yesNo("auth", "Are you legally authorized to work in the United States?") + yesNo("visa", "Will you need visa sponsorship, now or in the future?") +
     '<div class="wide"><label for="why">Why do you want to work at Fernhill?</label><textarea id="why"></textarea></div><button class="send wide" type="submit">Submit application</button></form>' + SENT)
 };
+// a list of made-up openings, some of them come across before
+const LIST = "https://job-boards.greenhouse.io/fernhill", HOUR = 36e5;
+const OPENINGS = [ // [role, place, what's remembered: looks, opens; or its stage on the board]
+  ["Operations Program Manager", "Remote (US)", { stage: "applied" }], ["Clinic Operations Lead", "Portland, OR", { count: 3 }],
+  ["Program Manager, Patient Intake", "Remote (US)", {}], ["Training and Enablement Manager", "Denver, CO", { count: 1, opens: 1 }],
+  ["Implementation Manager, Scheduling", "Remote (US)", { count: 1 }]
+].map((o, i) => ({ title: o[0], place: o[1], was: o[2], url: LIST + "/jobs/41000" + (10 + i) }));
+PAGES[LIST] = "<!doctype html><html lang='en'><head><meta charset='utf-8'><title>Jobs at Fernhill Health</title>" + STYLE +
+  "<style>body{zoom:1.6}main{max-width:none}h2{margin-bottom:14px}a{display:block;padding:15px 4px;border-top:1px solid #e6e8ec;color:inherit;text-decoration:none}b{display:block;font-size:19px}small{font-size:15px;color:#646b76}</style></head><body><header>Fernhill Health</header><main><h2>Operations: 5 open roles</h2>" +
+  OPENINGS.map((o) => `<a href="${o.url}"><b>${o.title}</b><small>${o.place}</small></a>`).join("") + "</main></body></html>";
 const PERSON = {
   basics: { firstName: "Maya", lastName: "Okafor", email: "maya@example.com", phone: "(503) 555-0142", city: "Portland", region: "OR", country: "United States", location: "Portland, OR", linkedin: "https://linkedin.com/in/example" },
   jobs: [
@@ -75,6 +86,29 @@ try {
   for (const [url, body] of Object.entries(PAGES)) await context.route(url, (r) => r.fulfill({ contentType: "text/html; charset=utf-8", body }));
   const sw = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
   await sw.evaluate(({ boardUrl, profile }) => chrome.storage.local.set({ boardUrl, profile }), { boardUrl: BOARD, profile: PERSON });
+
+  // the job list, on its own
+  await sw.evaluate(async ({ openings, HOUR }) => {
+    const now = Date.now(), seenJobs = {}, boardJobs = [];
+    openings.forEach((o, i) => {
+      if (o.was.count) seenJobs[Jobs.key(o.url)] = { first: now - 72 * HOUR, last: now - 26 * HOUR, count: o.was.count, opens: o.was.opens || 0, lastOpened: o.was.opens ? now - 26 * HOUR : 0 };
+      if (o.was.stage) boardJobs.push({ tag: "film" + i, company: "Fernhill Health", title: o.title, url: o.url, stage: o.was.stage, links: {} });
+    });
+    await chrome.storage.local.set({ seenJobs, boardJobs });
+  }, { openings: OPENINGS, HOUR });
+  const list = await context.newPage();
+  await list.setViewportSize({ width: W, height: VIEW });
+  await list.goto(LIST);
+  await list.waitForFunction((n) => document.querySelectorAll("callback-seen").length === n, OPENINGS.filter((o) => Object.keys(o.was).length).length);
+  const listed = (await list.screenshot()).toString("base64");
+  await list.close();
+  const framed = await context.newPage(); // a fresh one: resizing the last one tiles the picture
+  await framed.setViewportSize({ width: W, height: H });
+  await framed.setContent(`<style>body{margin:0}.bar{position:relative;height:${BAR - 1}px;background:#ebe7dc;border-bottom:1px solid #d5cfc0}.bar i{position:absolute;top:16px;width:12px;height:12px;border-radius:50%;background:#cfc8b7}img{display:block;width:${W}px}</style><div class="bar"><i style="left:16px"></i><i style="left:36px"></i><i style="left:56px"></i></div><img src="data:image/png;base64,${listed}">`);
+  await framed.screenshot({ path: join(OUT, "seen.jpg"), type: "jpeg", quality: 84 });
+  await framed.close();
+  await sw.evaluate(() => chrome.storage.local.remove(["seenJobs", "boardJobs"]));
+  if (ONLY_SEEN) { console.log("wrote overview/seen.jpg"); await context.close(); server.close(); process.exit(0); }
 
   // the demo board first, so the job has somewhere to land
   const board = await context.newPage();

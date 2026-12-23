@@ -152,6 +152,45 @@
     x.body.append(h("label", { cls: "check" }, on, h("span", { text: "Save my applications by themselves" })));
     return x.el;
   }
+  // Every company's careers site, if you say so. Separate from Turn on for this site, which also fills forms
+  var EVERYWHERE = { id: "seen-everywhere", matches: ["https://*/*"], js: ["jobs.js", "seen.js"], allFrames: true, runAt: "document_idle" };
+  function seenPart() {
+    var x = part("seen", "Jobs you've seen", "In lists of jobs, the ones you've come across before are tagged Seen or Opened, or with their stage on your board. Works on LinkedIn, the job portals Callback knows and sites you've turned on.");
+    chrome.storage.local.get(["settings", "seenJobs"]).then(async function (r) {
+      var s = r.settings || {};
+      var count = Object.keys(r.seenJobs || {}).length;
+      function check(name, text, checked, change) {
+        var c = h("input", { type: "checkbox", "data-setting": name, onchange: function (e) { change(e.target); } });
+        c.checked = checked;
+        return h("label", { cls: "check" }, c, h("span", { text: text }));
+      }
+      var days = h("select", { "data-setting": "seenDays", onchange: function (e) { saveSettings({ seenDays: Number(e.target.value) }); } });
+      [7, 14, 30, 90].forEach(function (d) { days.append(h("option", { value: d, text: d + " days after I last see it" })); });
+      days.value = String(s.seenDays || 30);
+      var everywhere = (await chrome.scripting.getRegisteredContentScripts({ ids: [EVERYWHERE.id] })).length > 0;
+      var tally = h("span", { cls: "grow", id: "seenCount", text: count ? "Remembering " + count.toLocaleString() + (count === 1 ? " job" : " jobs") : "Nothing remembered yet" });
+      x.body.append(
+        check("seenJobs", "Tag jobs I've already seen", s.seenJobs !== false, function (c) { saveSettings({ seenJobs: c.checked }); }),
+        check("seenFade", "Fade them too (point at one to bring it back)", s.seenFade === true, function (c) { saveSettings({ seenFade: c.checked }); }),
+        check("seenEverywhere", "On every company's careers site", everywhere, async function (c) {
+          if (c.checked) {
+            c.checked = await chrome.permissions.request({ origins: EVERYWHERE.matches }); // has to come first, from your click
+            if (c.checked) await chrome.scripting.registerContentScripts([EVERYWHERE]).catch(function () {});
+          } else {
+            await chrome.scripting.unregisterContentScripts({ ids: [EVERYWHERE.id] }).catch(function () {});
+            await chrome.permissions.remove({ origins: EVERYWHERE.matches }).catch(function () {});
+          }
+        }),
+        h("p", { cls: "hint", text: "Chrome will ask to let Callback read every site, because careers pages can be anywhere. This only looks for links to jobs. Pages already open need a refresh." }),
+        h("label", { cls: "field" }, h("span", { text: "Forget a job" }), days),
+        h("div", { cls: "row" }, tally, h("button", { cls: "btn ghost danger", type: "button", id: "clearSeen", text: "Clear", onclick: async function () {
+          await chrome.storage.local.remove("seenJobs");
+          tally.textContent = "Nothing remembered yet";
+        } })),
+        h("p", { cls: "hint", text: "Only links to job postings are remembered, in this browser only." }));
+    });
+    return x.el;
+  }
   function claudePart() {
     var x = part("claude", "Claude analysis", "Optional. With your own Claude API key, the Fit tab can ask Claude for a line-by-line reading. It sends the posting with your work history, education, skills and summary, never your contact details or self-ID answers, and only when you press Analyze. Look up the company sends only the company's name and how the posting describes it. Billing is on your key.");
     chrome.storage.local.get("settings").then(function (r) {
@@ -274,7 +313,7 @@
       h("p", { cls: "muted small", text: "Pulls your work history, education and links from your Projects site. It only adds what's missing." }),
       h("div", { cls: "row" }, h("button", { cls: "btn solid", type: "button", id: "importResume", text: "Import my resume", onclick: importResume })),
       h("p", { cls: "status", id: "infoStatus", role: "status", text: statusText })));
-    view.append(aboutPart(p), linksPart(p), jobsPart(p), eduPart(p), questionsPart(p), selfIdPart(p), savedPart(p), prefsPart(p), boardPart(), claudePart());
+    view.append(aboutPart(p), linksPart(p), jobsPart(p), eduPart(p), questionsPart(p), selfIdPart(p), savedPart(p), prefsPart(p), boardPart(), seenPart(), claudePart());
     var sites = await sitesPart();
     if (sites) view.append(sites);
     view.append(h("div", { cls: "card" },

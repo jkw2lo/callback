@@ -10,7 +10,7 @@
 
    activeTab lets it read the tab you just acted on, at the moment you acted. */
 
-importScripts("profile.js", "concepts.js", "match.js", "links.js", "fit.js", "saving.js");
+importScripts("profile.js", "concepts.js", "match.js", "links.js", "fit.js", "saving.js", "jobs.js");
 
 const LIVE_BOARD = "https://jkw2lo.github.io/callback/";
 
@@ -36,10 +36,10 @@ chrome.runtime.onInstalled.addListener(async () => {
   }
 });
 
-// Sites you turned on before submit.js existed
+// Sites you turned on before submit.js or seen.js existed
 chrome.runtime.onInstalled.addListener(async () => {
-  const sites = (await chrome.scripting.getRegisteredContentScripts()).filter((s) => s.id.startsWith("site-") && !s.js.includes("submit.js"));
-  if (sites.length) await chrome.scripting.updateContentScripts(sites.map((s) => ({ id: s.id, js: ["fill.js", "submit.js"] }))).catch(() => {});
+  const sites = (await chrome.scripting.getRegisteredContentScripts()).filter((s) => s.id.startsWith("site-") && !s.js.includes("seen.js"));
+  if (sites.length) await chrome.scripting.updateContentScripts(sites.map((s) => ({ id: s.id, js: ["fill.js", "submit.js", "jobs.js", "seen.js"] }))).catch(() => {});
 });
 
 async function extract(tabId, frameId) {
@@ -131,7 +131,7 @@ async function showBoard(fromTab) {
 function openPanel(tab) {
   if (!tab || !tab.id) return;
   chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
-  chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["fill.js", "submit.js"] }).catch(() => {});
+  chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["fill.js", "submit.js", "jobs.js", "seen.js"] }).catch(() => {});
 }
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
@@ -255,8 +255,8 @@ async function saveFor(tabId, frameId, draft) {
 }
 // The whole page if it can be reached, or else the frame the form was in
 async function note(tabId, frameId, message) {
-  try { await chrome.tabs.sendMessage(tabId, message, { frameId: 0 }); }
-  catch (e) { chrome.tabs.sendMessage(tabId, message, { frameId }).catch(() => {}); }
+  const heard = await chrome.tabs.sendMessage(tabId, message, { frameId: 0 }).catch(() => null);
+  if (!heard && frameId) chrome.tabs.sendMessage(tabId, message, { frameId }).catch(() => {}); // seen.js may be there alone
 }
 chrome.tabs.onRemoved.addListener((tabId) => { chrome.storage.session.remove([sentKey(tabId), "saved:" + tabId]); });
 
@@ -264,6 +264,77 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (!message || !Object.hasOwn(applying, message.type) || !sender.tab) return false;
   autoSaveOn().then((on) => (on ? applying[message.type](message, sender) : { ok: false })).then(reply, () => reply({ ok: false }));
   return true;
+});
+
+// ---------- jobs you've seen ----------
+// seen.js says which postings were on screen and which you opened. Kept as { key: { first, last, count,
+// opens, lastOpened } }, in this browser only, and forgotten a while after you last saw each one.
+const DAY = 24 * 60 * 60e3;
+const LOOK_GAP = 60 * 60e3; // looks closer together than this are one look: a new filter a minute later is the same browse
+const SEEN_MOST = 5000;
+let seenWork = Promise.resolve(); // one change at a time, so two tabs can't overwrite each other
+async function seenSettings() {
+  const { settings } = await chrome.storage.local.get("settings");
+  const s = settings || {};
+  return { on: s.seenJobs !== false, fade: s.seenFade === true, days: Number(s.seenDays) || 30 };
+}
+const seenKeys = (list) => (Array.isArray(list) ? list : []).filter((k) => typeof k === "string" && k.startsWith("job:") && k.length <= 300).slice(0, 1000);
+const STAGE_NAMES = { saved: "Saved", applied: "Applied", interviewing: "Interviewing", offer: "Offer", closed: "Closed" };
+const seeing = {
+  async "seen-settings"() {
+    const { on, fade } = await seenSettings();
+    return { on, fade };
+  },
+  async "seen-lookup"(message) {
+    const stored = await chrome.storage.local.get(["seenJobs", "boardJobs"]);
+    const cutoff = Date.now() - (await seenSettings()).days * DAY;
+    const board = new Map((stored.boardJobs || []).map((j) => [Jobs.key(j.url), STAGE_NAMES[j.stage]]));
+    const found = {};
+    for (const key of seenKeys(message.keys)) {
+      const rec = Object.hasOwn(stored.seenJobs || {}, key) ? stored.seenJobs[key] : null;
+      const stage = board.get(key);
+      if (stage || (rec && rec.last >= cutoff)) found[key] = { ...(rec && rec.last >= cutoff ? rec : {}), stage };
+    }
+    return { found };
+  },
+  "seen-record"(message) {
+    const work = seenWork.then(async () => {
+      const { on, days } = await seenSettings();
+      if (!on) return { ok: false };
+      const now = Date.now();
+      const all = (await chrome.storage.local.get("seenJobs")).seenJobs || {};
+      const opened = new Set(seenKeys(message.opened));
+      for (const key of new Set([...seenKeys(message.keys), ...opened])) {
+        const was = Object.hasOwn(all, key) && all[key].last >= now - days * DAY ? all[key] : { first: now, last: 0, count: 0, opens: 0, lastOpened: 0 };
+        const next = { ...was, last: now };
+        if (now - was.last > LOOK_GAP) next.count++;
+        if (opened.has(key)) {
+          if (now - was.lastOpened > LOOK_GAP) next.opens++;
+          next.lastOpened = now;
+        }
+        all[key] = next;
+      }
+      const keep = Object.entries(all).filter(([, r]) => r.last >= now - days * DAY).sort((a, b) => b[1].last - a[1].last).slice(0, SEEN_MOST);
+      await chrome.storage.local.set({ seenJobs: Object.fromEntries(keep) });
+      return { ok: true };
+    });
+    seenWork = work.catch(() => {});
+    return work;
+  }
+};
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (!message || !Object.hasOwn(seeing, message.type) || !sender.tab) return false;
+  Promise.resolve(seeing[message.type](message)).then(reply, () => reply(null));
+  return true;
+});
+// Pages already open catch up when a setting or your board changes, or the history is cleared
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== "local") return;
+  const s = changes.settings;
+  const mine = (v) => JSON.stringify([v && v.seenJobs, v && v.seenFade, v && v.seenDays]);
+  const cleared = changes.seenJobs && !changes.seenJobs.newValue;
+  if (!changes.boardJobs && !cleared && !(s && mine(s.oldValue) !== mine(s.newValue))) return;
+  for (const tab of await chrome.tabs.query({})) chrome.tabs.sendMessage(tab.id, { type: "seen-refresh" }).catch(() => {});
 });
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {

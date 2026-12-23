@@ -19,6 +19,7 @@ Plain HTML/CSS/JS with no build step, so it deploys straight to GitHub Pages.
 - **Old applications:** once a job has sat in Applied for 30 days, the board offers to archive it. It leaves out jobs
   with a follow-up still to come or whose link was opened in the last 30 days. Archived jobs keep everything, turn up in
   search, and can be put back from **Archived** under the board. Keep one and it asks again in 30 days.
+- **Jobs you've seen:** in lists of jobs, the ones you've come across before are tagged. See [Jobs you've seen](#jobs-youve-seen).
 - **Also:** which resume version you sent, follow-up dates, notes, search, and a backup file.
 
 ## Install the extension (desktop Chrome)
@@ -169,6 +170,25 @@ On sites that aren't job portals (LinkedIn, Indeed, company pages), open the pan
 so it can read the page, or use **Turn on for this site**. To judge only part of a page, highlight it and
 press **Refresh**.
 
+## Jobs you've seen
+
+In a list of jobs, a tag in front of the title says you've come across that one before (`extension/seen.js`), so a new
+search or filter doesn't mean sifting the same ones again.
+
+- **Seen** once it's been on screen for about a second. Looks an hour or more apart count separately (**Seen 3×**).
+- **Opened** once you've opened the posting. On LinkedIn that means clicking it in the list.
+- **Saved, Applied** and so on if the job is on your board.
+
+It works on LinkedIn, the job portals in `manifest.json` (also when a company's page embeds a Greenhouse or other portal's
+board) and sites you've used **Turn on for this site** with. For every other company's careers site, switch on
+**On every company's careers site** under My info → Jobs you've seen. Chrome asks for access to all sites, since careers pages
+can be anywhere; there it only looks for links to jobs. Lists whose jobs aren't ordinary links can't be tagged.
+
+The same place has the switch for all of it, fading, how long to remember a job (30 days after you last saw it, unless you change it)
+and **Clear**. Only links to job postings are kept, at most 5,000, in this browser only: never on the board or in Firebase.
+
+LinkedIn's signed-in list has only been tested on a copy built from memory. Its rows are found by `CARDS` in `seen.js`.
+
 ## Links and visits
 
 Links point at the Projects site (`https://jkw2lo.github.io/projects/?for=<tag>`), which
@@ -225,7 +245,7 @@ chrome.storage.local.set({ boardUrl: "http://127.0.0.1:8765/callback/" })
 ```
 
 Run the tests with `node tests/run.mjs`. They need Playwright's Chromium, and they drive the real extension. The parts run
-side by side; name one to run it alone (`board`, `forms`, `site` or `fit`). `node tests/fit.mjs` covers matching and resume
+side by side; name one to run it alone (`board`, `forms`, `seen`, `site` or `fit`). `node tests/fit.mjs` covers matching and resume
 reading with no browser, in under a second.
 
 ## Files
@@ -249,10 +269,12 @@ extension/            the Chrome extension
   info.js             the side panel's My info tab
   match.js            works out what a field is asking and ranks your info for it
   setup.js            the setup guide in My info
+  seen.js             tags jobs in lists that you've already come across
+  jobs.js             tells which links are job postings, and which are the same one
   concepts.js         the skills and tools Fit knows, how they're written and what's close to what
   fit.js              how a posting fits your experience, built-in or from Claude
   fitpanel.js         the side panel's Fit tab
   jd.js               marks the job description's lines on the page
   profile.js          your saved info, and importing your resume
-tests/                end-to-end tests (autofill.mjs has the forms), and fit.mjs for matching
+tests/                end-to-end tests (autofill.mjs has the forms, seen.mjs the job lists), and fit.mjs for matching
 ```

@@ -127,8 +127,9 @@
       ["No", function () { pending = null; toast(""); tell({ type: "apply-no" }); }]
     ], true);
   }
-  chrome.runtime.onMessage.addListener(function (m) {
+  chrome.runtime.onMessage.addListener(function (m, sender, reply) {
     if (!m || m.type !== "callback-saved") return;
+    reply({ ok: true });
     var name = [m.company, m.title].filter(Boolean).join(", ") || "This job";
     if (m.outcome === "undone") return toast("Undone. " + name + (m.stage ? " is back under " + m.stage + "." : " is off your board."), [["Open board", openBoard]]);
     if (m.outcome === "failed") return toast("Callback couldn't save this one. Open the side panel and press Save as Applied.", [["OK", function () { toast(""); }]]);
