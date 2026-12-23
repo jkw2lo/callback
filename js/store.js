@@ -78,9 +78,12 @@ window.Store = (function () {
     for (var i = 0; i < bytes.length; i++) out += TAG_LETTERS[bytes[i] % TAG_LETTERS.length];
     return out;
   }
+  var isTag = function (t) { return typeof t === "string" && /^[a-z0-9-]{1,16}$/.test(t); };
+  function tagsOf(job) { return [job.tag].concat(job.sentTags || []); }
+  function byTag(tag) { return (isTag(tag) && all().filter(function (j) { return tagsOf(j).indexOf(tag) >= 0; })[0]) || null; }
   function newTag() {
     var used = {}, tag;
-    Object.keys(jobs).forEach(function (id) { used[jobs[id].tag] = true; });
+    Object.keys(jobs).forEach(function (id) { tagsOf(jobs[id]).forEach(function (t) { used[t] = true; }); });
     do { tag = randomTag(); } while (used[tag]);
     return tag;
   }
@@ -90,7 +93,8 @@ window.Store = (function () {
     var stage = STAGE_IDS.indexOf(raw.stage) >= 0 ? raw.stage : "saved";
     return {
       id: raw.id,
-      tag: /^[a-z0-9-]{1,16}$/.test(raw.tag || "") ? raw.tag : newTag(),
+      tag: isTag(raw.tag) ? raw.tag : newTag(),
+      sentTags: (Array.isArray(raw.sentTags) ? raw.sentTags : []).filter(isTag).slice(0, 5), // other links that went out for it
       company: text(raw.company, 120),
       title: text(raw.title, 160),
       location: text(raw.location, 120),
@@ -108,7 +112,8 @@ window.Store = (function () {
       }).map(function (h) { return { stage: h.stage, at: h.at }; }),
       archivedAt: num(raw.archivedAt), // off the board, but searchable and easy to put back
       keptAt: num(raw.keptAt),         // when you last chose to keep it on the board
-      linkCopiedAt: num(raw.linkCopiedAt),
+      linkCopiedAt: num(raw.linkCopiedAt), // copied here, or put in the form by the extension
+      linkUnused: raw.linkUnused === true, // you applied without it
       createdAt: num(raw.createdAt),
       updatedAt: num(raw.updatedAt),
       deleted: raw.deleted === true
@@ -174,11 +179,13 @@ window.Store = (function () {
     get: function (id) { var j = jobs[id]; return j && !j.deleted ? j : null; },
     raw: function () { return Object.keys(jobs).map(function (id) { return jobs[id]; }); },
     findDuplicate: findDuplicate,
+    byTag: byTag,
+    tagsOf: tagsOf,
     add: function (fields) {
       var now = Date.now();
       var stage = STAGE_IDS.indexOf(fields.stage) >= 0 ? fields.stage : "saved";
       return commit(clean(Object.assign({}, fields, {
-        id: newId(), tag: newTag(), stage: stage,
+        id: newId(), tag: isTag(fields.tag) && !byTag(fields.tag) ? fields.tag : newTag(), stage: stage,
         history: [{ stage: stage, at: now }], createdAt: now, updatedAt: now, deleted: false
       })));
     },

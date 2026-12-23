@@ -12,6 +12,8 @@
   var activeStage = "saved"; // which column a phone shows
   var query = "";
   var current = null;        // the job open in the form, or null while adding a new one
+  var draftLink = null;      // the link already sent for the new job in the form, if any
+  var showLink = false;      // you asked to see the link of a job you applied to without it
   var pendingDrafts = [];    // captured from the extension while another new job is still unsaved
   var saveTimer = null, noteTimer = null;
   var extensionSeen = false;
@@ -38,6 +40,12 @@
     var home = PORTFOLIO + "?for=" + job.tag;
     return { home: home, resume: home + "#resume" };
   }
+  // Visits to every link sent for a job, counted together
+  function viewsOf(job) {
+    return Store.tagsOf(job).map(Sync.viewsFor).filter(Boolean).reduce(function (sum, v) {
+      return sum ? { pf: sum.pf + v.pf, rv: sum.rv + v.rv, rd: sum.rd + v.rd, last: Math.max(sum.last, v.last) } : v;
+    }, null);
+  }
   function viewedLine(v) {
     var parts = [];
     if (v.pf) parts.push("Portfolio opened " + times(v.pf));
@@ -56,7 +64,7 @@
 
   // ---------- the board ----------
   function cardHtml(job) {
-    var v = Sync.viewsFor(job.tag), bits = "";
+    var v = viewsOf(job), bits = "";
     if (v && (v.pf || v.rv || v.rd)) {
       var short = [];
       if (v.pf) short.push("Opened " + v.pf + "×");
@@ -64,7 +72,9 @@
       if (v.rd) short.push("downloaded " + v.rd + "×");
       bits += '<span class="signal">' + esc(short.join(", ")) + " · " + esc(when(v.last)) + "</span>";
     } else if (job.linkCopiedAt) {
-      bits += '<span class="signal quiet">Link copied, not opened yet</span>';
+      bits += '<span class="signal quiet">Link not opened yet</span>';
+    } else if (job.linkUnused) {
+      bits += '<span class="signal quiet">Link not used</span>';
     }
     if (job.followUp && job.stage !== "closed") {
       bits += '<span class="follow' + (isDue(job) ? " due" : "") + '">Follow up ' + esc(shortDate(dateFromInput(job.followUp))) + "</span>";
@@ -79,7 +89,7 @@
   }
   function renderSummary(jobs) {
     var active = jobs.filter(function (j) { return j.stage !== "closed" && !j.archivedAt; });
-    var opened = active.filter(function (j) { var v = Sync.viewsFor(j.tag); return v && (v.pf || v.rv || v.rd); }).length;
+    var opened = active.filter(function (j) { var v = viewsOf(j); return v && (v.pf || v.rv || v.rd); }).length;
     var due = active.filter(isDue).length;
     var parts = [active.length + " active"];
     if (opened) parts.push("<b>" + opened + " opened your link</b>");
@@ -95,7 +105,7 @@
       tabs.innerHTML = "";
       board.innerHTML = '<section class="welcome"><h2>Save your first job</h2><ol>' +
         "<li>Right-click a job posting and choose <b>Add to Callback</b>, or use <b>Add job</b> here.</li>" +
-        "<li>Copy that job's own link when you apply, instead of your usual portfolio link.</li>" +
+        "<li>Apply with that job's own link instead of your usual portfolio link.</li>" +
         "<li>Move the job along as you hear back, and see whether they opened your link.</li>" +
         '</ol><div class="actions"><button class="btn solid" type="button" data-act="add">Add job</button>' +
         (extensionSeen ? "" : '<button class="btn" type="button" data-act="menu">Set up right-click</button>') +
@@ -129,7 +139,7 @@
     return jobs.filter(function (j) {
       if (j.stage !== "applied" || j.archivedAt || Math.max(appliedAt(j), j.keptAt) > cutoff) return false;
       if (j.followUp && dateFromInput(j.followUp) >= startOfToday()) return false;
-      var v = Sync.viewsFor(j.tag);
+      var v = viewsOf(j);
       return !(v && v.last > cutoff);
     }).sort(function (a, b) { return appliedAt(a) - appliedAt(b); });
   }
@@ -308,7 +318,13 @@
     var section = $("linkSection");
     section.hidden = !current;
     if (!current) return;
-    var links = linksFor(current), v = Sync.viewsFor(current.tag), s = Sync.state;
+    var links = linksFor(current), v = viewsOf(current), s = Sync.state;
+    // Once you've applied without it, the link has nothing left to do, so it stays out of the way
+    var quiet = !showLink && current.stage !== "saved" && !current.linkCopiedAt && !(v && (v.pf || v.rv || v.rd));
+    section.classList.toggle("quiet", quiet);
+    $("linkBody").hidden = quiet;
+    $("linkQuiet").hidden = !quiet;
+    $("linkQuietText").textContent = current.linkUnused ? "You applied without this job's link." : "This job's link hasn't been copied.";
     $("linkHome").textContent = links.home;
     $("linkResume").textContent = links.resume;
     $("viewsLine").textContent = v && (v.pf || v.rv || v.rd) ? viewedLine(v)
@@ -360,6 +376,8 @@
   function openNew(draft) {
     flushSave();
     current = null;
+    showLink = false;
+    draftLink = (draft && draft.link) || null;
     fillForm(draft || {});
     setMode();
     show();
@@ -369,6 +387,7 @@
     if (!job) return;
     flushSave();
     current = job;
+    showLink = false;
     fillForm(job);
     setMode();
     show();
@@ -424,7 +443,8 @@
     }
     var host = "";
     try { host = new URL(v.url).hostname.replace(/^www\./, ""); } catch (err) {}
-    current = Store.add(Object.assign(v, { source: host }));
+    current = Store.add(Object.assign(v, { source: host }, draftLink ? { tag: draftLink.tag, linkCopiedAt: draftLink.at } : {}));
+    draftLink = null;
     activeStage = current.stage;
     setMode();
     savedNote("Saved");
@@ -462,13 +482,18 @@
     var b = e.target.closest("[data-open-dup]");
     if (b) openJob(Store.get(b.dataset.openDup));
   });
+  $("linkShow").addEventListener("click", function () {
+    showLink = true;
+    refreshLinkSection();
+    $("linkBody").querySelector("button").focus();
+  });
   $("linkSection").addEventListener("click", function (e) {
     var b = e.target.closest("[data-copy]");
     if (!b || !current) return;
     var value = linksFor(current)[b.dataset.copy];
     var done = function () {
       flushSave();
-      current = Store.update(current.id, { linkCopiedAt: Date.now() }) || current;
+      current = Store.update(current.id, { linkCopiedAt: Date.now(), linkUnused: false }) || current;
       b.textContent = "Copied";
       setTimeout(function () { b.textContent = "Copy"; }, 1600);
     };
@@ -565,6 +590,11 @@
   // ---------- the extension ----------
   // extension/bridge.js is the only thing here that talks to it. Drafts are text from whatever
   // page was captured, so they go into the form as plain values and wait for review.
+  function readLink(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    var tag = /^[a-z0-9-]{1,16}$/.test(raw.tag || "") ? raw.tag : "";
+    return { tag: tag, at: tag ? Math.min(Number(raw.at) || Date.now(), Date.now()) : 0, unused: !tag && raw.unused === true };
+  }
   function receiveDraft(d) {
     if (!d || typeof d !== "object") return;
     if (d.autoSave) return saveApplied(d);
@@ -573,6 +603,8 @@
       if (typeof d[k] === "string") draft[k] = d[k];
     });
     if (draft.url && !safeUrl(draft.url)) delete draft.url;
+    var sent = readLink(d.link);
+    if (sent && sent.tag) draft.link = sent;
     if (jobDialog.open && hasDraftContent()) { pendingDrafts.push(draft); refreshQueue(); jobDialog.scrollTop = 0; form.scrollTop = 0; return; }
     if (jobDialog.open) { flushSave(); current = null; }
     openNew(draft);
@@ -586,7 +618,8 @@
     });
     if (fields.url && !safeUrl(fields.url)) delete fields.url;
     var fit = d.fit && typeof d.fit === "object" ? d.fit : null;
-    var existing = (typeof d.tag === "string" && Store.all().filter(function (j) { return j.tag === d.tag; })[0]) || Store.findDuplicate(fields);
+    var link = readLink(d.link) || { tag: "", at: 0, unused: false };
+    var existing = Store.byTag(d.tag) || Store.byTag(link.tag) || Store.findDuplicate(fields);
     var job, outcome;
     if (existing) {
       var patch = {};
@@ -594,10 +627,16 @@
       if (existing.stage === "saved") patch.stage = "applied";
       ["company", "title", "location", "pay", "url", "jd"].forEach(function (k) { if (!existing[k] && fields[k]) patch[k] = fields[k]; });
       if (fit && (!existing.fit || fit.source === "claude")) patch.fit = fit;
+      if (link.tag) {
+        if (link.at > existing.linkCopiedAt) patch.linkCopiedAt = link.at;
+        if (existing.linkUnused) patch.linkUnused = false;
+        // It keeps its own link, and the one you sent counts for it too
+        if (!Store.byTag(link.tag)) patch.sentTags = existing.sentTags.concat(link.tag);
+      } else if (link.unused && existing.stage === "saved" && !existing.linkCopiedAt) patch.linkUnused = true;
       job = Store.update(existing.id, patch) || existing;
       outcome = existing.stage === "saved" ? "moved" : "already";
     } else {
-      job = Store.add(Object.assign(fields, { stage: "applied", fit: fit }));
+      job = Store.add(Object.assign(fields, { stage: "applied", fit: fit, tag: link.tag, linkCopiedAt: link.at, linkUnused: link.unused }));
       outcome = "added";
     }
     var stage = Store.STAGES.filter(function (s) { return s.id === job.stage; })[0];

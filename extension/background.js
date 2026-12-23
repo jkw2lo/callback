@@ -7,6 +7,8 @@
 
    activeTab lets it read the tab you just acted on, at the moment you acted. */
 
+importScripts("match.js", "links.js");
+
 const LIVE_BOARD = "https://jkw2lo.github.io/callback/";
 
 // For testing against a local copy: chrome.storage.local.set({ boardUrl: "http://127.0.0.1:8765/callback/" })
@@ -67,6 +69,9 @@ async function capture(info, tab) {
     // Chrome hands over a selection even from a page it can't read, without its line breaks
     jd: found.jd || (info && info.selectionText) || ""
   };
+  // A link you already sent from this page goes with the job
+  const sent = Links.find(Links.clean((await chrome.storage.local.get("links")).links), Links.keyFor(pageUrl));
+  if (sent && !sent.off) draft.link = { tag: sent.tag, at: sent.at };
   await chrome.storage.session.set({ draft });
   await showBoard(tab);
 }
@@ -79,6 +84,7 @@ async function saveQuietly(draft) {
     pay: text(draft.pay, 80), url: /^https?:\/\//i.test(draft.url || "") ? text(draft.url, 2000) : "", jd: text(draft.jd, 30000),
     tag: /^[a-z0-9-]{1,16}$/i.test(draft.tag || "") ? draft.tag : "",
     fit: draft.fit && typeof draft.fit === "object" ? draft.fit : null,
+    link: draft.link ? { tag: text(draft.link.tag, 16), at: Number(draft.link.at) || 0, unused: draft.link.unused === true } : null,
     autoSave: true
   };
   await chrome.storage.session.set({ draft: clean });

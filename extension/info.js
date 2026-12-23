@@ -44,7 +44,9 @@
     return x.el;
   }
   function linksPart(p) {
-    var x = part("links", "Links", "Applications for a job on your board get its tracked portfolio link first.");
+    var x = part("links", "Links", Links.isOn(p)
+      ? "Each application gets its own tracked version of your Projects link, ready before you apply."
+      : "Applications for a job on your board get its tracked portfolio link first.");
     x.body.append(basic(p, "linkedin", "LinkedIn"), basic(p, "github", "GitHub"), basic(p, "portfolio", "Portfolio"), basic(p, "website", "Website"));
     return x.el;
   }

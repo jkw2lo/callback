@@ -993,6 +993,139 @@ export async function runAutofill({ context, sw, check, eq, section, RESULTS, RO
   await quietBoard.evaluate(() => Store.all().forEach((j) => { if (j.company === "Northwind" || j.company === "Acme") Store.remove(j.id); }));
   await quietBoard.close();
 
+  section("A link ready before you apply");
+  {
+  const HOME = "https://jkw2lo.github.io/projects/?for=";
+  const linkState = () => sw.evaluate(() => chrome.storage.local.get("links").then((r) => r.links));
+  const setPortfolio = (url) => sw.evaluate(async (u) => {
+    const { profile } = await chrome.storage.local.get("profile");
+    profile.basics.portfolio = u;
+    profile.writer = "test";
+    await chrome.storage.local.set({ profile });
+  }, url);
+  await sw.evaluate(() => chrome.storage.local.set({ boardJobs: [] }));
+  const plain = await open("https://job-boards.greenhouse.io/acme/jobs/2");
+  check("someone with their own portfolio is never offered it", !(await plain.panel.locator("#myLink").count()) && !(await plain.panel.evaluate(() => Match.items(Panel.profile(), { links: null }).some((i) => /tracked/.test(i.key)))));
+  await closeAll(plain);
+  await setPortfolio("https://jkw2lo.github.io/projects/");
+  const ready = (await linkState()).ready;
+  check("an unused link is waiting, with nothing saved yet", /^[a-z2-9]{6}$/.test(ready), ready);
+  const app1 = await open("https://job-boards.greenhouse.io/acme/jobs/2");
+  await app1.panel.waitForSelector("#myLink");
+  check("the panel shows it on a job that isn't on your board", (await app1.panel.locator("#myLink").textContent()).includes(ready + " · ready"), await app1.panel.locator("#myLink").textContent());
+  await app1.panel.locator("#fillAll").click();
+  await app1.panel.waitForSelector("#doneReview", { timeout: 20000 });
+  eq("Fill the form puts it in the portfolio field", await app1.form.inputValue("#q_site"), HOME + ready);
+  await app1.panel.waitForFunction(() => /in the form/.test(document.getElementById("myLink").textContent));
+  await app1.panel.screenshot({ path: join(RESULTS, "panel-link.png"), fullPage: true });
+  await app1.panel.waitForFunction((t) => chrome.storage.local.get("links").then((r) => r.links.ready !== t), ready);
+  let links = await linkState();
+  check("...and a new one takes its place", links.ready !== ready && links.used[0].tag === ready, links);
+  await app1.panel.locator("#filledList .rev", { hasText: "Email" }).locator(".rev-undo").click();
+  await app1.panel.waitForFunction(() => document.getElementById("leftList").textContent.includes("You cleared it"));
+  check("undoing another field leaves it used", !(await linkState()).used[0].off);
+  await app1.panel.locator("#filledList .rev", { hasText: "Portfolio" }).locator(".rev-undo").click();
+  await app1.panel.waitForFunction(() => chrome.storage.local.get("links").then((r) => r.links.used[0].off === true));
+  check("undoing the link means it wasn't sent", true);
+  await app1.panel.locator("#doneReview").click();
+  await app1.panel.reload();
+  await app1.panel.waitForSelector("#fillAll");
+  await app1.panel.locator("#fillAll").click();
+  await app1.panel.waitForSelector("#doneReview", { timeout: 20000 });
+  eq("the same application gets the same link again", await app1.form.inputValue("#q_site"), HOME + ready);
+  await app1.panel.waitForFunction(() => chrome.storage.local.get("links").then((r) => !r.links.used[0].off));
+
+  const app2 = await open("https://job-boards.greenhouse.io/acme/jobs/9");
+  await app2.panel.locator("#tabFill").click();
+  await app2.panel.waitForSelector("#copyLink");
+  const second = (await linkState()).ready;
+  await app2.panel.locator("#copyLink").click();
+  await app2.panel.waitForFunction(() => /copied/.test(document.getElementById("myLink").textContent));
+  eq("the next application gets a different one, to copy", await app2.panel.evaluate(() => navigator.clipboard.readText()), HOME + second);
+  check("...not the first one", second !== ready);
+
+  const saveIt = async (x, words) => {
+    await x.panel.locator("#saveApplied").click();
+    await x.panel.waitForFunction((w) => ((document.getElementById("savedNote") || {}).textContent || "").includes(w), words, { timeout: 15000 });
+  };
+  const linkBoard = await context.newPage();
+  await linkBoard.goto("http://127.0.0.1:8765/callback/");
+  await linkBoard.waitForFunction(() => window.Store && Store.isPersistent());
+  await linkBoard.evaluate(() => Store.all().forEach((j) => Store.remove(j.id)));
+  const jobsNow = () => linkBoard.evaluate(() => Store.all());
+  await saveIt(app2, "Saved to your board");
+  let row = (await jobsNow()).find((j) => j.url.endsWith("/jobs/9"));
+  check("saving puts the job on the board under the link you sent", row && row.tag === second && row.linkCopiedAt > 0 && !row.linkUnused, row);
+  await closeAll(app2);
+  await sw.evaluate((t) => new Promise((ok) => { (function poll() { chrome.storage.local.get("boardJobs").then((r) => ((r.boardJobs || []).some((j) => j.tag === t) ? ok() : setTimeout(poll, 50))); })(); }), second);
+  await app1.panel.waitForFunction(() => Panel.state.jobs.length === 1);
+  check("another posting at the same company isn't taken for that job", (await app1.panel.locator("#jobBar").textContent()).includes("Not matched"));
+  await saveIt(app1, "Saved to your board");
+  row = (await jobsNow()).find((j) => j.url.endsWith("/jobs/2"));
+  check("...so it's saved as its own job, with its own link", row && row.tag === ready && (await jobsNow()).length === 2, await jobsNow());
+  await closeAll(app1);
+
+  // On the board already, but the form didn't match it: its own link stays, and the sent one counts too
+  const ownTag = await linkBoard.evaluate(() => { Store.all().forEach((j) => Store.remove(j.id)); return Store.add({ company: "Northwind", title: "Senior Researcher", url: "https://www.example.com/jobs/77", stage: "saved" }).tag; });
+  const app3 = await open("https://jobs.lever.co/northwind/abc-1");
+  await app3.panel.locator("#tabFill").click();
+  await app3.panel.waitForFunction((t) => Panel.state.jobs.some((j) => j.tag === t), ownTag);
+  await app3.panel.locator("#jobBar select").selectOption("");
+  const third = (await linkState()).ready;
+  await app3.panel.locator("#copyLink").click();
+  await app3.panel.waitForFunction(() => /copied/.test(document.getElementById("myLink").textContent));
+  await saveIt(app3, "Moved Northwind");
+  row = (await jobsNow())[0];
+  check("a job already on the board keeps its link and adds the one you sent", row.tag === ownTag && row.sentTags.join() === third && row.stage === "applied" && row.linkCopiedAt > 0, row);
+  await closeAll(app3);
+
+  // Applied without it
+  await linkBoard.evaluate(() => Store.all().forEach((j) => Store.remove(j.id)));
+  const app4 = await open("https://jobs.lever.co/basis/strategist");
+  await app4.panel.locator("#tabFill").click();
+  await saveIt(app4, "Saved to your board");
+  row = (await jobsNow())[0];
+  check("it doesn't claim a link went unused while another was sent moments ago", !row.linkUnused, row);
+  await linkBoard.evaluate(() => Store.all().forEach((j) => Store.remove(j.id)));
+  await sw.evaluate(async () => { const { links: l } = await chrome.storage.local.get("links"); l.used.forEach((u) => { u.at -= 864e5; }); await chrome.storage.local.set({ links: l }); });
+  await app4.panel.reload();
+  await app4.panel.waitForFunction(() => window.Panel && Panel.state.access !== "checking");
+  await app4.panel.locator("#tabFill").click();
+  await saveIt(app4, "Saved to your board");
+  row = (await jobsNow())[0];
+  check("applying without it is remembered", row.linkUnused === true && row.linkCopiedAt === 0, row);
+  await closeAll(app4);
+  await linkBoard.bringToFront();
+  check("...and the card says so", (await linkBoard.locator(".card").textContent()).includes("Link not used"));
+  await linkBoard.locator(".card").click();
+  check("...with the link put away in the job", (await linkBoard.locator("#linkBody").isHidden()) && (await linkBoard.locator("#linkSection").textContent()).includes("You applied without this job's link."));
+  await linkBoard.locator("#jobDialog").screenshot({ path: join(RESULTS, "link-unused.png") });
+  await linkBoard.locator("#linkShow").click();
+  await linkBoard.locator('[data-copy="home"]').click();
+  await linkBoard.waitForFunction(() => Store.all()[0].linkCopiedAt > 0);
+  check("you can still show and copy it, and then it counts as used", !(await jobsNow())[0].linkUnused && (await linkBoard.locator("#linkBody").isVisible()));
+  await linkBoard.locator("#jobClose").click();
+
+  const keys = await linkBoard.context().newPage();
+  await keys.goto(`chrome-extension://${extId}/panel.html?tab=0`);
+  const same = (a, b) => keys.evaluate(([x, y]) => Links.keyFor(x) === Links.keyFor(y), [a, b]);
+  check("a posting and the steps of its form are one application", await same("https://u.wd5.myworkdayjobs.com/x/job/NYC/Dev_R1", "https://u.wd5.myworkdayjobs.com/x/job/NYC/Dev_R1/apply/applyManually?step=2"));
+  check("jobs told apart only by the end of the address are not", !(await same("https://careers.example.com/apply?jobId=1", "https://careers.example.com/apply?jobId=2")));
+  check("links are forgotten after 90 days", await keys.evaluate(() => Links.clean({ ready: "abcdef", used: [{ tag: "a", key: "k", at: Date.now() - 91 * 864e5 }, { tag: "b", key: "k", at: Date.now() }] }).used.length === 1));
+  const both = await keys.evaluate(async () => {
+    const t = (await Links.store()).ready, take = (key, next) => Links.store((s) => Links.use(s, { tag: s.ready, key, at: Date.now(), how: "copied", next }));
+    await Promise.all([take("one", "nextaa"), take("two", "nextbb")]);
+    const u = (await Links.store()).used;
+    return [t, u.find((x) => x.key === "one").tag, u.find((x) => x.key === "two").tag];
+  });
+  check("two windows at once can't hand out the same link", both[1] !== both[2], both);
+  await keys.close();
+  await linkBoard.evaluate(() => Store.all().forEach((j) => Store.remove(j.id)));
+  await linkBoard.close();
+  await setPortfolio("https://testa.example");
+  await sw.evaluate(() => chrome.storage.local.set({ links: { ready: "", used: [] } }));
+  }
+
   section("Autofill: other pages");
   const custom = await open("https://careers.custom.example/apply");
   check("the script isn't on other sites by itself, and the panel can add it where it's allowed", await custom.panel.evaluate(() => Panel.state.access === "ok"));

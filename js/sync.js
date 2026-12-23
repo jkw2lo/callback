@@ -106,7 +106,7 @@ window.Sync = (function () {
     notify();
     window.firebase.firestore().collection("showcase_visits").orderBy("at", "desc").limit(VIEW_LIMIT).get().then(function (snap) {
       var mine = {};
-      Store.raw().forEach(function (j) { mine[j.tag] = true; });
+      Store.raw().forEach(function (j) { Store.tagsOf(j).forEach(function (t) { mine[t] = true; }); });
       var next = {};
       snap.docs.forEach(function (doc) {
         var v = doc.data(), match = /^(pf|rv|rd)-(.+)$/.exec(String(v.k || ""));

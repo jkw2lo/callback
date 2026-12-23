@@ -47,6 +47,9 @@ main { padding: 12px; }
 .job { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
 .job select { width: 100%; min-height: 32px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 
+.mylink { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.mylink code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+
 /* the current field */
 .question { margin-bottom: 8px; }
 .question .q { font-size: 15px; font-weight: 700; }

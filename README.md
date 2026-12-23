@@ -61,7 +61,8 @@ To go field by field instead, click a field on the form, or press **Start at the
 - **Fields it can't fill:** the value goes on your clipboard, and the panel tells you to paste it.
 - **It learns:** answer something yourself and it offers to save that for similar questions. If you
   pick a suggestion other than the top one, that comes first next time.
-- **Tracked links:** on a form for a job on your board, portfolio fields offer that job's tracked link first.
+- **Tracked links:** portfolio fields offer a tracked link first: the job's own if it's on your board, or an unused
+  one that's always ready if it isn't. See [Links and visits](#links-and-visits).
 
 ### Getting set up
 
@@ -165,6 +166,16 @@ Nothing needs to change on the Projects site.
 
 Tags are random (`k7m2xq`) so a recruiter can't see a company name in the link. Callback remembers which
 tag belongs to which job. They appear as those random codes on the Projects `#stats` page.
+
+**Ready before you apply** (`extension/links.js`). The extension keeps one unused link. Filling it into a form, or
+**Copy link** in the panel, keeps it for that application and makes a new one for the next. **Save as Applied** or
+**Add this job** then puts the job on the board under the link you sent. If the job was already there it keeps its own
+link, and visits to both count. If you apply without a link, the card says **Link not used** and the job tucks its link away.
+
+- Links not yet saved to a job are remembered for 90 days, in the extension only.
+- It's offered only when your saved **Portfolio** or **Website** is the Projects site, so someone else using
+  Callback never sends out these links.
+- A link you copy on one site and use on another isn't connected to the job when you save it from the second.
 
 Visits to individual project pages aren't tagged, so Callback can't show which projects a company looked at.
 

@@ -13,6 +13,7 @@
     ports: new Map(), frames: new Map(),
     field: null, frameId: null, atEnd: false,
     profile: Profile.blank(), jobs: [], chosenJob: new Map(),
+    links: { ready: "", used: [] }, tabLinks: new Map(), // see links.js; and the link last sent from each tab
     picks: {}, remember: null, note: null, query: "", view: "fill",
     reqId: 0, pending: new Map(), result: null,
     pageTitle: "",
@@ -151,13 +152,17 @@
       if (!entry) return;
       if (entry.resolve) entry.resolve(m);
       else if (!m.ok) failed(entry.pick, m.reason);
+      else linkSent(entry.pick.value, "filled");
     } else if (m.type === "typed") {
       offerRemember(m.field, m.value);
     }
   }
 
   // ---------- picking ----------
-  function context() { return { job: currentJob(), picks: S.picks }; }
+  function context() {
+    var job = currentJob();
+    return { job: job, links: job ? null : openLinks(), picks: S.picks };
+  }
   function isJobish(key) { return /^(job|edu)\./.test(key || ""); }
 
   function choose(pick, how) {
@@ -169,7 +174,11 @@
       var frameId = S.frameId;
       ask(frameId, { type: "fill", fieldId: f.id, value: pick.value, quiet: true }).then(function (res) {
         if (!res.ok) return failed(pick, res.reason);
+        var before = S.review && S.review.filled.filter(function (x) { return sameField(x, frameId, f); })[0];
+        var old = before ? before.value : "";
         reviewed(f, frameId, pick.value, pick.label);
+        linkSent(pick.value, "filled");
+        linkGone(old);
         var p = S.ports.get(frameId);
         if (p && !f.multi) p.postMessage({ type: "mark", fieldIds: [f.id] });
         render();
@@ -202,6 +211,7 @@
   }
   function copy(text) {
     if (navigator.clipboard) navigator.clipboard.writeText(text).catch(function () {});
+    linkSent(text, "copied");
   }
   function move(dir) {
     var port = S.ports.get(S.frameId != null && S.ports.has(S.frameId) ? S.frameId : bestFrame());
@@ -281,6 +291,7 @@
           var res = await ask(frameId, { type: "fill", fieldId: item.field.id, value: pick.value, quiet: true });
           pass.done++;
           if (res.ok) {
+            linkSent(pick.value, "filled");
             review.filled.push({ field: item.field, frameId: frameId, value: pick.value, from: pick.label });
             if (isJobish(pick.key)) S.picks[Match.norm(item.field.section)] = Number(pick.key.split(".")[1]);
           } else {
@@ -314,6 +325,7 @@
     if (p) p.postMessage({ type: "unmark", fieldIds: [item.field.id] });
     S.review.filled = S.review.filled.filter(function (x) { return x !== item; });
     S.review.left.unshift({ field: item.field, frameId: item.frameId, why: "You cleared it" });
+    linkGone(item.value);
     render();
   }
   function renderPass() {
@@ -420,9 +432,71 @@
       h("span", { cls: "small muted", text: job ? "Applying to" : "Not matched to a job on your board" }),
       options.length ? select : null,
       job ? null : h("div", { cls: "row" },
-        h("button", { cls: "btn", type: "button", id: "addJob", text: "Add this job", onclick: addJob }),
-        h("span", { cls: "small muted", text: "for a tracked portfolio link" })));
+        h("button", { cls: "btn", type: "button", id: "addJob", text: "Add this job", onclick: addJob })),
+      linkRow(job));
   }
+
+  // ---------- the link this application gets (links.js) ----------
+  function onBoard(tag) { return S.jobs.some(function (j) { return j.tag === tag; }); }
+  // For a page that isn't a job on your board: the link already kept for it, or the one that's ready
+  function openLinks() {
+    if (!Links.isOn(S.profile)) return null;
+    var kept = Links.find(S.links, Links.keyFor(S.pageUrl));
+    var tag = kept && !onBoard(kept.tag) ? kept.tag : S.links.ready;
+    return tag ? Links.linksFor(tag) : null;
+  }
+  function linkRow(job) {
+    if (!Links.isOn(S.profile) || !/^https?:/.test(S.pageUrl)) return null;
+    var links = job ? job.links : openLinks();
+    var tag = links && Links.tagIn(links.home);
+    if (!tag) return null;
+    var sent = S.links.used.filter(function (u) { return u.tag === tag && !u.off; })[0];
+    return h("div", { cls: "mylink", id: "myLink" },
+      h("span", { cls: "small" }, "Your link ", h("code", { text: tag, title: links.home }),
+        h("span", { cls: "muted", text: !sent ? " · ready" : sent.how === "copied" ? " · copied" : " · in the form" })),
+      h("button", { cls: "btn", type: "button", id: "copyLink", text: "Copy link", "aria-label": "Copy your link for this application", onclick: function () { copy(links.home); } }));
+  }
+  function changeLinks(change) {
+    S.links = change(S.links);
+    Links.store(change).then(function (stored) { S.links = stored; renderJob(); }, function () {});
+    renderJob();
+  }
+  function linkSent(value, how) {
+    var tag = Links.tagIn(value), key = Links.keyFor(S.pageUrl);
+    if (!tag || !key) return;
+    var had = S.links.used.filter(function (u) { return u.tag === tag && u.key === key && !u.off; })[0];
+    if (had && (had.how === "copied" || had.how === how)) return;
+    var taken = S.links.used.map(function (u) { return u.tag; }).concat(S.jobs.map(function (j) { return j.tag; }), tag);
+    var sent = { tag: tag, key: key, at: Date.now(), how: how, next: Links.newTag(taken) };
+    S.tabLinks.set(S.tabId, sent);
+    changeLinks(function (state) { return Links.use(state, sent); });
+  }
+  // After an Undo or a changed answer: a link that's no longer in the form wasn't sent
+  function linkGone(value) {
+    var tag = Links.tagIn(value), key = Links.keyFor(S.pageUrl);
+    if (!tag || (S.review && S.review.filled.some(function (x) { return Links.tagIn(x.value) === tag; }))) return;
+    var sent = S.links.used.filter(function (u) { return u.tag === tag && u.key === key && u.how === "filled" && !u.off; })[0];
+    if (!sent) return;
+    S.tabLinks.delete(S.tabId);
+    changeLinks(function (state) { return Links.takeBack(state, sent); });
+  }
+  // What to tell the board. "Unused" is only said when it's sure: not when a link went out
+  // lately from some other page, which may well have been this same application.
+  function linkForSave() {
+    var key = Links.keyFor(S.pageUrl);
+    var none = S.chosenJob.get(S.tabId) === "";
+    var sent = S.links.used.filter(function (u) { return u.key === key && !u.off && !(none && onBoard(u.tag)); })[0];
+    // Some thank-you pages have an address of their own
+    if (!sent && looksSubmitted()) sent = S.tabLinks.get(S.tabId);
+    if (sent) return { tag: sent.tag, at: sent.at };
+    return Links.isOn(S.profile) && !Links.usedLately(S.links) ? { tag: "", at: 0, unused: true } : null;
+  }
+  // The tab has moved on to something else, so its last link isn't about this page
+  function forgetTabLink() {
+    var sent = S.tabLinks.get(S.tabId);
+    if (sent && sent.key !== Links.keyFor(S.pageUrl) && !looksSubmitted()) S.tabLinks.delete(S.tabId);
+  }
+
   function addJob() {
     chrome.runtime.sendMessage({ type: "capture-tab", tabId: S.tabId });
   }
@@ -500,7 +574,7 @@
     }
     var job = currentJob();
     var started = S.saving.started;
-    chrome.runtime.sendMessage({ type: "save-applied", draft: Object.assign(posting, { fit: fit, tag: job ? job.tag : "" }) });
+    chrome.runtime.sendMessage({ type: "save-applied", draft: Object.assign(posting, { fit: fit, tag: job ? job.tag : "", link: linkForSave() }) });
     setTimeout(function () {
       if (S.saving && S.saving.status === "saving" && S.saving.started === started) { S.saving = { status: "failed" }; render(); }
     }, 20000);
@@ -733,6 +807,7 @@
 
   chrome.storage.onChanged.addListener(function (changes, area) {
     if (area !== "local") return;
+    if (changes.links) { S.links = Links.clean(changes.links.newValue); renderJob(); }
     if (changes.boardJobs) { S.jobs = changes.boardJobs.newValue || []; render(); }
     // Our own saves come back here too, older than what's being typed by then: only take others'
     var next = changes.profile && changes.profile.newValue;
@@ -755,6 +830,7 @@
     }
     if (change.url) { S.pageUrl = change.url; renderJob(); tabChanged(); }
     if (change.title) { S.pageTitle = change.title; if (!S.field && !S.review) render(); }
+    if (change.status === "complete") forgetTabLink();
     if (change.status === "complete" && !S.ports.size) attach(tabId);
   });
 
@@ -773,8 +849,9 @@
   };
 
   (async function () {
-    var got = await Promise.all([Profile.load(), chrome.storage.local.get("boardJobs")]);
+    var got = await Promise.all([Profile.load(), chrome.storage.local.get("boardJobs"), Links.store()]);
     S.profile = got[0];
+    S.links = got[2];
     S.jobs = got[1].boardJobs || [];
     showView("fill");
     if (pinnedTab != null) return attach(pinnedTab);

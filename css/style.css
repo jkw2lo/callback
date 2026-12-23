@@ -228,6 +228,8 @@ form > .field { margin-top: 14px; }
   border-radius: var(--radius);
   background: var(--accent-soft);
 }
+.link-section.quiet { padding: 0; background: none; }
+.link-section.quiet .hint { margin: 0; }
 .link-section h3 { font-size: 15px; font-weight: 700; }
 .hint { color: var(--muted); font-size: 13px; }
 .link-section .hint { margin-bottom: 8px; }

@@ -631,6 +631,15 @@ try {
   check("the summary mentions it", (await first.locator("#summary").textContent()).includes("1 opened your link"));
   check("visits for other links are ignored", await first.evaluate(() => Sync.viewsFor("notmine") === null));
   eq("your own visits stop counting once you're signed in", await first.evaluate(() => localStorage.getItem("projects:me")), "1");
+  await first.evaluate(() => {
+    __fs.visits.push(["pf-bbbbbb", 0]);
+    Store.update(Store.all()[0].id, { sentTags: ["bbbbbb"] });
+    Sync.refreshViews();
+  });
+  await first.waitForFunction(() => document.querySelector(".signal").textContent.includes("Opened 3×"));
+  check("visits to another link sent for the same job count too", (await first.locator(".signal").textContent()).includes("today"));
+  await first.evaluate(() => { __fs.visits.pop(); Store.update(Store.all()[0].id, { sentTags: [] }); Sync.refreshViews(); });
+  await first.waitForFunction(() => document.querySelector(".signal").textContent.includes("Opened 2×"));
   await first.locator(".card").click();
   check("the job form spells it out", (await first.locator("#viewsLine").textContent()).startsWith("Portfolio opened 2 times, resume viewed once, resume downloaded once."), await first.locator("#viewsLine").textContent());
   await first.locator("#jobForm [name=notes]").fill("Edited");

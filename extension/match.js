@@ -191,11 +191,13 @@
     }
     var b = p.basics;
     var job = ctx && ctx.job;
-    if (job && job.links) {
-      var who = job.company ? " for " + job.company : "";
-      add("link.tracked", "portfolio", "Tracked portfolio link" + who, job.links.home, { boost: 30 });
-      add("link.tracked", "website", "Tracked portfolio link" + who, job.links.home, { boost: 30 });
-      add("link.trackedResume", "website", "Tracked resume link" + who, job.links.resume, { boost: -5 });
+    // A job on your board has its own link. Anything else gets the one that's ready (links.js).
+    var links = (job && job.links) || (ctx && ctx.links);
+    if (links) {
+      var who = !job ? " for this application" : job.company ? " for " + job.company : "";
+      add("link.tracked", "portfolio", "Tracked portfolio link" + who, links.home, { boost: 30 });
+      add("link.tracked", "website", "Tracked portfolio link" + who, links.home, { boost: 30 });
+      add("link.trackedResume", "website", "Tracked resume link" + who, links.resume, { boost: -5 });
     }
     add("firstName", "firstName", "First name", b.firstName);
     add("lastName", "lastName", "Last name", b.lastName);
@@ -415,7 +417,11 @@
     })[0];
     if (hit) return hit;
     var parts = page.split(/[./]/).map(slug);
-    return open.filter(function (j) { return j.company && parts.indexOf(slug(j.company)) >= 0; })[0] || null;
+    // These portals keep a posting and its form at one address, so another address there is another job
+    var portal = (/^[^\/]*\.(greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com)(?=\/)/.exec(page) || [])[0];
+    return open.filter(function (j) {
+      return j.company && parts.indexOf(slug(j.company)) >= 0 && !(portal && cleanUrl(j.url).indexOf(portal + "/") === 0);
+    })[0] || null;
   }
 
   root.Match = { CHOICES: CHOICES, classify: classify, suggest: suggest, confident: confident, search: search, items: items, choiceOf: choiceOf, bestOption: bestOption, formatDate: formatDate, dateLabel: dateLabel, jobForPage: jobForPage, cleanUrl: cleanUrl, norm: norm, zoneOf: zoneOf };
